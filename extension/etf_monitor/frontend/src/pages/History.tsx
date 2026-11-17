@@ -3,6 +3,7 @@ import type { EChartsOption } from 'echarts';
 import { api } from '../api/client';
 import type { HolderRecord, ShareHistoryItem, SharePeriod, SharesHistory } from '../api/types';
 import { Chart } from '../components/Chart';
+import { SHARES_HISTORY_START, sharesHistoryMax, SharesHistoryStatus } from '../components/SharesHistoryStatus';
 import { Badge, billion, download, Empty, number, ResourceStatus, useMutation, useResource, useToast } from '../ui';
 import { HolderTable } from './Detail';
 
@@ -58,20 +59,32 @@ export function sharesHistoryBlob(data: SharesHistory, filters: HistoryFilters, 
 
 /** 功能：查询日/周/月纯份额历史并导出当前快照；输入：无；输出：历史份额页，周月按后端期末存量展示。 */
 export function HistoryPage() {
-  const [filters, setFilters] = useState<HistoryFilters>({ start: '', end: '', frequency: 'day', group: '', code: '' });
+  const [filters, setFilters] = useState<HistoryFilters>({ start: SHARES_HISTORY_START, end: '', frequency: 'day', group: '', code: '' });
   const [draft, setDraft] = useState(filters);
   const groups = useResource(() => api.sharesOverview());
-  const resource = useResource(async () => ({ ...(await api.sharesHistory(filters)), filters: { ...filters } }), [filters.start, filters.end, filters.frequency, filters.group, filters.code]);
+  const effectiveMode = groups.data?.mode === 'live' ? 'live' : 'demo';
+  const maxDate = sharesHistoryMax(effectiveMode, groups.data?.statistics_date || groups.data?.coverage.trade_date || groups.data?.as_of);
+  const queryEnd = filters.end ? [filters.end, maxDate].sort()[0] : effectiveMode === 'demo' ? maxDate : '';
+  const resource = useResource(async () => !groups.loading ? ({ ...(await api.sharesHistory({ ...filters, start: filters.start || SHARES_HISTORY_START, end: queryEnd || undefined })), filters: { ...filters, start: filters.start || SHARES_HISTORY_START, end: queryEnd } }) : null, [groups.loading, groups.data?.mode, filters.start, queryEnd, filters.frequency, filters.group, filters.code]);
   const mutation = useMutation(); const notify = useToast();
   const items = resource.data?.items || [];
+  const [recordPage, setRecordPage] = useState(0);
+  const pageCount = Math.max(1, Math.ceil(items.length / 50));
+  const currentPage = Math.min(recordPage, pageCount - 1);
+  // 仅明细表切片；图表与导出始终使用当前查询的全部返回记录。
+  const visibleItems = items.slice(currentPage * 50, (currentPage + 1) * 50);
   const option = useMemo(() => sharesHistoryChart(items), [items]);
   /** 功能：验证查询范围与产品代码；输入：表单事件；输出：提交合法份额筛选。 */
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (draft.start && draft.end && draft.start > draft.end) { notify('开始日期不能晚于结束日期', 'error'); return; }
+    if (groups.loading) { notify('历史模式尚未确认，请等模式接口返回后查询', 'error'); return; }
+    const start = draft.start || SHARES_HISTORY_START;
+    if (start > maxDate || (draft.end && draft.end > maxDate)) { notify(`日期不能晚于${maxDate}，演示不查询2025年之后的未来样例`, 'error'); return; }
+    if (draft.end && start > draft.end) { notify('开始日期不能晚于结束日期', 'error'); return; }
     const code = draft.code.trim();
     if (code && !/^\d{6}$/.test(code)) { notify('ETF 代码必须是六位数字', 'error'); return; }
-    setFilters({ ...draft, code });
+    setRecordPage(0);
+    setFilters({ ...draft, start, code });
   };
   /** 功能：下载已成功返回的当前查询快照；输入：文件格式；输出：本地纯份额文件，失败或加载中不误用旧查询。 */
   const exportData = (format: 'csv' | 'json') => mutation.run(async () => {
@@ -84,15 +97,16 @@ export function HistoryPage() {
       <label>频率<select value={draft.frequency} onChange={event => setDraft({ ...draft, frequency: event.target.value as SharePeriod })}>{(['day', 'week', 'month'] as const).map(value => <option key={value} value={value}>{periods[value]}</option>)}</select></label>
       <label>指数分组<select value={draft.group} onChange={event => setDraft({ ...draft, group: event.target.value })}><option value="">全部分组</option>{[...new Set(groups.data?.groups.map(item => item.group) || [])].map(group => <option key={group} value={group}>{group}</option>)}</select></label>
       <label>ETF 代码<input inputMode="numeric" maxLength={6} placeholder="留空查询分组" value={draft.code} onChange={event => setDraft({ ...draft, code: event.target.value })} /></label>
-      <label>开始日期<input type="date" value={draft.start} onChange={event => setDraft({ ...draft, start: event.target.value })} /></label>
-      <label>结束日期<input type="date" value={draft.end} onChange={event => setDraft({ ...draft, end: event.target.value })} /></label>
+      <label>开始日期<input aria-label="开始日期" type="date" max={maxDate} value={draft.start} onChange={event => setDraft({ ...draft, start: event.target.value })} /><small>默认2024-01-01；逐产品从上市交易日起取较晚者</small></label>
+      <label>结束日期<input aria-label="结束日期" type="date" max={maxDate} value={draft.end} onChange={event => setDraft({ ...draft, end: event.target.value })} /><small>留空到最新已披露日；上限 {maxDate}</small></label>
       <button className="primary" type="submit">查询历史</button>
     </form>
     <ResourceStatus resource={resource} /><ResourceStatus resource={groups} />
     {resource.data && <div className={`notice ${resource.data.mode === 'demo' ? 'warning-notice' : ''}`}><strong>API 模式：{resource.data.mode === 'demo' ? '演示（固定样例，非真实市场）' : resource.data.mode === 'live' ? '真实数据' : '未知'} · 返回频率：{periods[resource.data.frequency]}</strong><span>{resource.data.notice || '接口未提供口径说明，请核对日期、可比数与质量。'}</span></div>}
     <div className="notice">周/月取交易周期末份额存量，不按日求和；缺失不等于零。变化率以同一可比集合的基期份额为分母，覆盖率不等于数据质量；新纳入与退出成员不作为申赎变化。CSV/JSON 仅导出已提交查询的返回记录；PNG 为当前图表。</div>
     <Chart title={`历史${periods[resource.data?.frequency || filters.frequency]}份额（亿份）`} option={option} hasData={items.some(item => periodShares(item) != null)} />
-    <section className="panel"><h2>份额历史明细</h2>{items.length ? <div className="table-wrap"><table><thead><tr><th>期末日期</th><th>产品 / 分组</th><th>期末份额（亿份）</th><th>变化（亿份）</th><th>变化率（%）</th><th>可比 / 总数</th><th>可比覆盖（%）</th><th>质量</th></tr></thead><tbody>{items.map((item, index) => <tr key={`${item.date}-${item.code || item.group}-${index}`}><td>{item.date}</td><td>{item.code ? <a href={`#/etfs/${encodeURIComponent(item.code)}`}>{item.code}{item.name ? ` ${item.name}` : ''}</a> : item.group ? <a href={`#/groups/${encodeURIComponent(item.group)}`}>{item.group}</a> : '未分类'}{item.code && <small>{item.group || '未分类'}</small>}</td><td>{billion(periodShares(item))}</td><td>{billion(item.delta_shares)}<small>可比基准 {item.baseline_date || '未知'}</small></td><td>{number(item.delta_pct)}</td><td>{number(item.comparable_count, 0)} / {number(item.total_count, 0)}</td><td>{number(item.coverage_pct)}<small>同日可用 {number(item.availability_pct)}%</small></td><td><Badge value={item.quality} />{item.reason && <small>{item.reason}</small>}</td></tr>)}</tbody></table></div> : !resource.loading && !resource.error && <Empty>当前查询范围无份额历史；不使用虚拟记录或流量替代。</Empty>}</section>
+    <section className="panel" aria-label="份额历史明细"><h2>份额历史明细</h2>{items.length ? <div className="table-wrap"><table><thead><tr><th>期末日期</th><th>产品 / 分组</th><th>期末份额（亿份）</th><th>变化（亿份）</th><th>变化率（%）</th><th>可比 / 总数</th><th>可比覆盖（%）</th><th>质量</th></tr></thead><tbody>{visibleItems.map((item, index) => <tr key={`${item.date}-${item.code || item.group}-${index}`}><td>{item.date}</td><td>{item.code ? <a href={`#/etfs/${encodeURIComponent(item.code)}`}>{item.code}{item.name ? ` ${item.name}` : ''}</a> : item.group ? <a href={`#/groups/${encodeURIComponent(item.group)}`}>{item.group}</a> : '未分类'}{item.code && <small>{item.group || '未分类'}</small>}</td><td>{billion(periodShares(item))}</td><td>{billion(item.delta_shares)}<small>可比基准 {item.baseline_date || '未知'}</small></td><td>{number(item.delta_pct)}</td><td>{number(item.comparable_count, 0)} / {number(item.total_count, 0)}</td><td>{number(item.coverage_pct)}<small>同日可用 {number(item.availability_pct)}%</small></td><td><Badge value={item.quality} />{item.reason && <small>{item.reason}</small>}</td></tr>)}</tbody></table></div> : !resource.loading && !resource.error && <Empty>当前查询范围无份额历史；不使用虚拟记录或流量替代。</Empty>}{items.length > 0 && <nav className="actions" aria-label="历史明细分页"><button disabled={resource.loading || currentPage === 0} onClick={() => setRecordPage(currentPage - 1)}>上一页</button><span>第 {currentPage + 1} / {pageCount} 页 · 每页50条 · 当前查询返回 {items.length} 条</span><button disabled={resource.loading || currentPage + 1 >= pageCount} onClick={() => setRecordPage(currentPage + 1)}>下一页</button></nav>}</section>
+    <SharesHistoryStatus code={filters.code} group={filters.group} />
     <p className="muted"><a href="#/legacy-history">旧版估算流量（验证辅助）</a> · <a href="#/catalogue">ETF 发现目录</a></p>
   </>;
 }

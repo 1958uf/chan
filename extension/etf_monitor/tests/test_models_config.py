@@ -43,6 +43,8 @@ def test_settings_bounds_and_env(monkeypatch, tmp_path):
     assert config.data_dir == tmp_path
     assert config.mode == "demo"
     assert config.scheduler_enabled is True
+    assert config.history_start.isoformat() == "2024-01-01"
+    assert config.history_task_timeout == 600
 
 
 def test_timezones_and_ohlc_contract():

@@ -3,7 +3,7 @@ import queue
 import threading
 import time
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 
 
 class TaskInterrupted(Exception):
@@ -17,13 +17,19 @@ class TaskManager:
         """功能：组装任务服务；输入：仓储、可注入源、配置、时钟和边界；输出：服务。"""
         self.repository, self.provider, self.settings, self.clock = repository, provider, settings, clock
         self.pending = queue.Queue(maxsize=queue_size)
+        # 历史回填单独串行，不占用原日更worker或改变自动日更逻辑。
+        self.history_pending = queue.Queue(maxsize=queue_size)
+        self.history_worker = None
+        self.history_call_lock = threading.Lock()
         self.task_timeout = task_timeout if task_timeout is not None else getattr(settings, "task_timeout_seconds", 600)
+        self.history_timeout = task_timeout if task_timeout is not None else getattr(settings, "history_task_timeout", 600)
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.cancel_events = {}
         self.worker = None
         self.scheduler = None
         self.last_scheduled = None
+        self.scheduled_notice = None
 
     def start(self):
         """功能：恢复中断并启动本地线程；输入：无；输出：无。"""
@@ -39,6 +45,8 @@ class TaskManager:
                 self.alert("", "task_recovered", "warning", "发现中断任务", recovery_message)
             self.worker = threading.Thread(target=self._work, daemon=True, name="etf-task-worker")
             self.worker.start()
+            self.history_worker = threading.Thread(target=self._work, args=(self.history_pending,), daemon=True, name="etf-history-worker")
+            self.history_worker.start()
             self.scheduler = threading.Thread(target=self._schedule, daemon=True, name="etf-calendar-scheduler")
             self.scheduler.start()
 
@@ -50,14 +58,18 @@ class TaskManager:
                 self.cancel(identifier)
         if self.worker:
             self.worker.join(timeout=2)
+        if self.history_worker:
+            self.history_worker.join(timeout=2)
         if self.scheduler:
             self.scheduler.join(timeout=2)
 
     def submit(self, kind, start=None, end=None, codes=None, *, quotes_only=False, interval="day",
                group=None, asset_class=None, schedule_key=None):
         """功能：有界创建兼容行情或目录份额任务；输入：类别、日期、成员筛选及周期；输出：持久化任务。"""
-        if kind not in ("refresh", "backfill", "holders", "market", "calendar", "catalogue", "shares"):
+        if kind not in ("refresh", "backfill", "holders", "market", "calendar", "catalogue", "shares", "shares_history"):
             raise ValueError("未知任务类型")
+        if kind == "shares_history":
+            return self._submit_history(start, end, codes, interval=interval, group=group, asset_class=asset_class)
         if interval not in ("day", "1m", "5m"):
             raise ValueError("周期只能为day/1m/5m")
         minute = interval != "day"
@@ -117,6 +129,78 @@ class TaskManager:
             self.pending.put_nowait(task["id"])
         return task
 
+    def history_end(self, etfs, *, published=False):
+        """功能：选择非未来披露截止；输入：成员、是否仅采用已存披露日；输出：日期，不猜交易日。"""
+        now = self.clock()
+        cutoff = now.date() if now.hour * 60 + now.minute >= self.settings.daily_update_hour * 60 + self.settings.daily_update_minute else now.date() - timedelta(days=1)
+        if published:
+            dates = self.repository.share_published_dates([item.code for item in etfs], now.date())
+            days = set(self.repository.calendar_days(end=now.date(), limit=10000))
+            known = [day for day in dates.values() if day in days]
+            if known:
+                return max(known)
+        days = self.repository.calendar_days(end=cutoff, limit=10000)
+        return days[-1] if days and self.repository.calendar_covers(days[-1], cutoff) else cutoff
+
+    def _history_members(self, codes=None, group=None, asset_class=None):
+        """功能：选择显式目录代码或确认启用成员；输入：筛选；输出：ETF列表，显式代码优先。"""
+        for value, maximum in ((group, 40), (asset_class, 30)):
+            if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > maximum):
+                raise ValueError("分类筛选非法")
+        items = self.repository.catalogue(classification_status=None if codes is not None else "confirmed",
+            enabled=None if codes is not None else True, group=group, asset_class=asset_class, limit=5000)
+        if codes is not None:
+            if not codes or len(codes) > 5000 or len(codes) != len(set(codes)) or any(not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit() for code in codes):
+                raise ValueError("历史任务代码为空、重复、非法或超出上限")
+            known = {item.code for item in items}
+            if not set(codes).issubset(known):
+                raise ValueError("历史任务成员不在目录或不符合筛选")
+            items = [item for item in items if item.code in codes]
+        if not items:
+            raise ValueError("目录没有符合筛选的历史任务成员")
+        return items
+
+    def _submit_history(self, start, end, codes, *, interval="day", group=None, asset_class=None, resumed_from=None):
+        """功能：创建独立历史目标不受短期366日限制；输入：目标、成员和续跑来源；输出：持久任务。"""
+        if interval != "day":
+            raise ValueError("历史份额仅支持day周期")
+        etfs = self._history_members(codes, group, asset_class)
+        left = start or getattr(self.settings, "history_start", date(2024, 1, 1))
+        right = end or self.history_end(etfs)
+        if type(left) is not date or type(right) is not date or left > right or right > self.clock().date() or (right - left).days > 10000:
+            raise ValueError("历史目标日期非法、颠倒、包含未来或超过10000日安全边界")
+        task = {"id": uuid.uuid4().hex, "kind": "shares_history", "scope": "shares_history", "status": "pending",
+                "start": str(left), "end": str(right), "codes": [item.code for item in etfs], "interval": "day",
+                "group": group, "asset_class": asset_class, "progress": 0, "count": 0, "errors": [],
+                "created_at": self.clock().isoformat(), "finished_at": None, "message": "历史缺口待核验",
+                "resumed_from": resumed_from}
+        with self.lock:
+            if self.stop_event.is_set():
+                raise RuntimeError("任务服务已关闭")
+            for existing in self.repository.documents("tasks", limit=10000):
+                if existing.get("status") in ("pending", "running") and all(existing.get(key) == task.get(key) for key in ("kind", "start", "end", "codes")):
+                    return existing
+            if self.history_pending.full():
+                raise OverflowError("历史任务队列已满，请稍后重试")
+            self.repository.save_records({}, self.clock(), history={"etfs": etfs, "start": left, "end": right, "task_id": task["id"]})
+            task["history_progress"] = self.repository.history_progress(etfs, left, right)["per_code"]
+            self.repository.put_document("tasks", task["id"], task)
+            self.cancel_events[task["id"]] = threading.Event()
+            self.history_pending.put_nowait(task["id"])
+        return task
+
+    def resume(self, identifier):
+        """功能：按原历史目标重新检查并续缺口；输入：任务ID；输出：新任务或原运行任务。"""
+        task = self.repository.document("tasks", identifier)
+        if task is None:
+            raise LookupError("任务不存在")
+        if task.get("kind") != "shares_history":
+            raise ValueError("仅历史份额任务支持续跑")
+        if task["status"] in ("pending", "running"):
+            return task
+        return self._submit_history(date.fromisoformat(task["start"]), date.fromisoformat(task["end"]), task["codes"],
+            group=task.get("group"), asset_class=task.get("asset_class"), resumed_from=identifier)
+
     def cancel(self, identifier):
         """功能：幂等取消；输入：任务ID；输出：是否存在。"""
         with self.lock:
@@ -127,7 +211,7 @@ class TaskManager:
                 event = self.cancel_events.get(identifier)
                 if event:
                     event.set()
-                task.update(status="cancelled", message="已取消；已安全提交的分市结果保留，后续结果不再提交" if task.get("kind") in ("shares", "catalogue") else "已取消；未提交采集结果", finished_at=self.clock().isoformat())
+                task.update(status="cancelled", message="已取消；已安全提交的分市结果保留，后续结果不再提交" if task.get("kind") in ("shares", "catalogue", "shares_history") else "已取消；未提交采集结果", finished_at=self.clock().isoformat())
                 self.repository.put_document("tasks", identifier, task)
             return True
 
@@ -198,11 +282,12 @@ class TaskManager:
                  "title": title, "message": message, "created_at": self.clock().isoformat(), "acknowledged": False}
         return self.repository.emit_alert(value, f"{code}:{kind}:{suffix}", self.settings.alert_cooldown_seconds)
 
-    def _work(self):
-        """功能：串行消费任务；输入：内部队列；输出：持久化状态和原子业务写入。"""
+    def _work(self, pending=None):
+        """功能：串行消费各自队列；输入：可选历史队列；输出：持久化状态和原子业务写入。"""
+        pending = pending if pending is not None else self.pending
         while not self.stop_event.is_set():
             try:
-                identifier = self.pending.get(timeout=.1)
+                identifier = pending.get(timeout=.1)
             except queue.Empty:
                 continue
             try:
@@ -217,13 +302,15 @@ class TaskManager:
             finally:
                 with self.lock:
                     self.cancel_events.pop(identifier, None)
-                self.pending.task_done()
+                pending.task_done()
 
     def _execute(self, identifier):
         """功能：构建采集计划并原子提交；输入：任务ID；输出：任务完成状态。"""
         from datetime import date
         task = self._update(identifier, status="running", message="正在采集", started_at=self.clock().isoformat())
         event = self.cancel_events[identifier]
+        if task["kind"] == "shares_history":
+            return self._execute_history(task, event, time.monotonic() + self.history_timeout)
         deadline = time.monotonic() + self.task_timeout
         start, end = date.fromisoformat(task["start"]), date.fromisoformat(task["end"])
         if task["kind"] in ("shares", "catalogue"):
@@ -313,6 +400,151 @@ class TaskManager:
                          message="；".join(error["message"] for error in errors) if errors else "有效空结果" if total == 0 else "采集完成",
                          errors=errors, finished_at=self.clock().isoformat())
         self.check_share_alerts(etfs)
+
+    def _invoke_history(self, task, name, args, event, deadline):
+        """功能：调用历史源并兼容部分返回契约；输入：任务、方法和预算；输出：records/missing_codes字典。"""
+        def callback(*values):
+            """功能：隔离历史源串行和契约适配；输入：调用参数；输出：供既有调用器校验的单元素列表。"""
+            with self.history_call_lock:
+                self._check(event, deadline)
+                if name == "calendar":
+                    return self.provider.calendar(*values)
+                if callable(getattr(self.provider, "shares_partial", None)):
+                    result = self.provider.shares_partial(*values)
+                    if not isinstance(result, dict) or not isinstance(result.get("records"), list) or not isinstance(result.get("missing_codes"), list):
+                        raise ValueError("shares_partial返回违背records/missing_codes契约")
+                else:
+                    result = {"records": self.provider.shares(*values), "missing_codes": []}
+                    if not isinstance(result["records"], list):
+                        raise ValueError("shares返回非列表")
+                return [result]
+        result = self._invoke(task["id"], "calendar" if name == "calendar" else "shares_history", args, event, deadline, callback=callback)
+        return result if name == "calendar" else result[0]
+
+    def _execute_history(self, task, event, deadline):
+        """功能：逐市七日补齐上市后全历史并持久续点；输入：历史任务和预算；输出：逐ETF真实完成/部分/查询失败。"""
+        from ..models import ShareRecord
+        identifier = task["id"]
+        start, end = date.fromisoformat(task["start"]), date.fromisoformat(task["end"])
+        etfs = self._history_members(task["codes"], task.get("group"), task.get("asset_class"))
+        context = {"etfs": etfs, "start": start, "end": end, "task_id": identifier}
+        count, changed, errors, windows = 0, 0, [], []
+        try:
+            # 日历按有界区间闭环；日历失败不猜工作日且保留所有待补窗口。
+            cursor = min((max(start, item.listed_on) if item.listed_on else start for item in etfs), default=start)
+            calendar_chunk = min(366, self.settings.max_backfill_days)
+            while cursor <= end:
+                right = min(end, cursor + timedelta(days=calendar_chunk - 1))
+                self._check(event, deadline)
+                if not self.repository.calendar_covers(cursor, right):
+                    try:
+                        days = self._invoke_history(task, "calendar", (cursor, right), event, deadline)
+                        if any(type(day) is not date or not cursor <= day <= right for day in days):
+                            raise ValueError("历史日历源返回非法或区间外日期")
+                        with self.lock:
+                            self._check(event, deadline)
+                            self.repository.save_records({}, self.clock(), calendar=days,
+                                calendar_request=(cursor, right, getattr(self.provider, "source", "provider.calendar")), history=context)
+                    except (TaskInterrupted, TimeoutError):
+                        raise
+                    except Exception as exc:
+                        errors.append({"source": "calendar", "message": str(exc)})
+                        with self.lock:
+                            self.repository.save_records({}, self.clock(), history={**context,
+                                "window": {"start": str(cursor), "end": str(right)},
+                                "diagnostics": {item.code: {"status": "queryFailed", "message": f"日历未闭环：{exc}"} for item in etfs}})
+                        break
+                cursor = right + timedelta(days=1)
+            else:
+                progress = self.repository.history_progress(etfs, start, end)["per_code"]
+                plan = []
+                for exchange in ("sh", "sz"):
+                    members = [item for item in etfs if item.exchange == exchange]
+                    if not members:
+                        continue
+                    left = min(date.fromisoformat(progress[item.code]["target_start"]) for item in members)
+                    while left <= end:
+                        right = min(end, left + timedelta(days=min(7, self.settings.max_backfill_days) - 1))
+                        needed = [item for item in members if any(left <= date.fromisoformat(day) <= right for day in progress[item.code]["gaps"])]
+                        if needed:
+                            plan.append((exchange, left, right, needed))
+                        left = right + timedelta(days=1)
+                empty_streak = {"sh": 0, "sz": 0}
+                current = progress.copy()
+                for index, (exchange, left, right, members) in enumerate(plan):
+                    self._check(event, deadline)
+                    if empty_streak[exchange] >= 3:
+                        continue
+                    diagnostics, values = {}, []
+                    try:
+                        result = self._invoke_history(task, "shares", (left, right, members), event, deadline)
+                        allowed = {item.code: item for item in members}
+                        missing_codes = result["missing_codes"]
+                        if any(not isinstance(code, str) or code not in allowed for code in missing_codes):
+                            raise ValueError("历史源missing_codes含非请求成员")
+                        if len(result["records"]) > len(members) * 7 * 4:
+                            raise ValueError("历史份额响应超过七日窗口安全上限")
+                        identities, trading = set(), set(self.repository.calendar_days(start=left, end=right))
+                        for raw in result["records"]:
+                            code = getattr(raw, "code", None) if hasattr(raw, "model_dump") else raw.get("code") if isinstance(raw, dict) else None
+                            try:
+                                item = ShareRecord.model_validate(raw.model_dump() if hasattr(raw, "model_dump") else raw)
+                                member = allowed.get(item.code)
+                                identity = (item.code, item.trade_date, item.source)
+                                if member is None or item.trade_date not in trading or identity in identities:
+                                    raise ValueError("非请求成员、非交易日或重复业务键")
+                                if (member.listed_on and item.trade_date < member.listed_on) or (member.delisted_on and item.trade_date >= member.delisted_on):
+                                    raise ValueError("记录超出成员上市范围")
+                                if not item.source.strip() or len(item.source) > 200 or item.fetched_at > self.clock() or (self.settings.mode == "live" and item.quality == "demo"):
+                                    raise ValueError("来源、采集时刻或真实模式质量非法")
+                                identities.add(identity)
+                                values.append(item)
+                            except Exception as exc:
+                                if code in allowed:
+                                    diagnostics[code] = {"status": "queryFailed", "message": str(exc)}
+                                else:
+                                    errors.append({"source": f"shares_history.{exchange}", "message": str(exc)})
+                        for member in members:
+                            valid = {item.trade_date for item in values if item.code == member.code and item.quality in ("valid", "demo")}
+                            required = {day for day in trading if (member.listed_on is None or day >= member.listed_on) and (member.delisted_on is None or day < member.delisted_on)}
+                            diagnostics.setdefault(member.code, {"status": "queryFailed" if member.code in missing_codes or not valid else "completed" if required <= valid else "partial",
+                                "count": len(valid), "message": "源没有返回有效记录，缺口保留待续跑" if not valid else "窗口数据已保存，完整性按数据库重新核验"})
+                        valid_count = sum(item.quality in ("valid", "demo") for item in values)
+                        empty_streak[exchange] = 0 if valid_count else empty_streak[exchange] + 1
+                    except (TaskInterrupted, TimeoutError):
+                        raise
+                    except Exception as exc:
+                        empty_streak[exchange] += 1
+                        diagnostics = {item.code: {"status": "queryFailed", "message": str(exc)} for item in members}
+                    with self.lock:
+                        self._check(event, deadline)
+                        batch_changed = self.repository.save_records({"shares": values}, self.clock(), history={**context,
+                            "etfs": members, "window": {"exchange": exchange, "start": str(left), "end": str(right)}, "diagnostics": diagnostics})
+                        count += len(values)
+                        changed += batch_changed
+                        windows.append({"exchange": exchange, "start": str(left), "end": str(right), "count": len(values), "diagnostics": diagnostics})
+                        errors.extend({"source": f"shares_history.{exchange}", "code": code, "message": value["message"]}
+                                      for code, value in diagnostics.items() if value["status"] == "queryFailed")
+                        current.update(self.repository.history_progress(members, start, end)["per_code"])
+                        self._update(identifier, progress=round((index + 1) / max(1, len(plan)) * 90), count=count, changed=changed,
+                            history_progress=current, errors=errors, exchanges=windows, message=f"已安全处理历史窗口{index + 1}/{len(plan)}；连续三次空返回停止该市，需手动续跑")
+            with self.lock:
+                self._check(event, deadline)
+                self.repository.save_records({}, self.clock(), history=context)
+                progress = self.repository.history_progress(etfs, start, end)["per_code"]
+                completed = all(item["status"] == "completed" for item in progress.values())
+                available = any(item["available_count"] for item in progress.values())
+                status = "completed" if completed else "partial" if available or any(item["listing_status"] == "pending_verification" for item in progress.values()) else "failed"
+                self._update(identifier, status=status, progress=100, count=count, changed=changed, history_progress=progress,
+                    errors=errors, exchanges=windows, finished_at=self.clock().isoformat(),
+                    message="历史目标已完整核验" if completed else "历史仍有缺口或上市日期待核验；可手动resume续跑，已提交窗口保留")
+        finally:
+            # 取消/超时/进程关闭时也发布数据库真实进度，不覆盖既有终态。
+            with self.lock:
+                current = self.repository.document("tasks", identifier)
+                if current:
+                    current.update(history_progress=self.repository.history_progress(etfs, start, end)["per_code"], count=count, changed=changed)
+                    self.repository.put_document("tasks", identifier, current)
 
     def _execute_shares_mainline(self, task, start, end, event, deadline):
         """功能：逐市短窗口独立提交目录或纯份额；输入：任务、边界和预算；输出：终态，失败不丢已提交数据。"""
@@ -484,7 +716,19 @@ class TaskManager:
                            f"{previous.trade_date}→{latest.trade_date} 份额变化 {change:.2f}%；来源 {latest.source}，不代表实时申赎或机构身份", str(latest.trade_date))
 
     def schedule_once(self):
-        """功能：18:17纯份额日更及次日有限核对；输入：真实时钟和持久结果；输出：是否入队，入队不等于成功。"""
+        """功能：幂等执行或确认后台刚提交的调度；输入：真实时钟；输出：本轮是否观察到入队，不等于成功。"""
+        with self.lock:
+            now = self.clock()
+            # 后台可能在显式检查前先入队。只确认一次同一时钟轮次的结果，不再提交或消耗预算。
+            if self.scheduled_notice is not None:
+                noticed = self.scheduled_notice == now.isoformat()
+                self.scheduled_notice = None
+                if noticed and self.settings.scheduler_enabled and self.settings.mode == "live":
+                    return True
+            return self._schedule_once()
+
+    def _schedule_once(self):
+        """功能：18:17纯份额日更及次日有限核对；输入：真实时钟和持久结果；输出：是否新入队，入队不等于成功。"""
         if not self.settings.scheduler_enabled or self.settings.mode != "live":
             return False
         now = self.clock()
@@ -492,7 +736,8 @@ class TaskManager:
         daily_minute = self.settings.daily_update_hour * 60 + self.settings.daily_update_minute
         intraday = self.settings.intraday_enabled and (570 <= minutes <= 690 or 780 <= minutes <= 900)
         with self.lock:
-            if any(task.get("status") in ("pending", "running") for task in self.repository.documents("tasks", limit=10000)):
+            if any(task.get("status") in ("pending", "running") and task.get("kind") != "shares_history"
+                   for task in self.repository.documents("tasks", limit=10000)):
                 return False
             # 明确覆盖之前只安排有界日历闭环，不用weekday伪造交易日。
             if not self.repository.calendar_covers(now.date() - timedelta(days=40), now.date()):
@@ -548,10 +793,19 @@ class TaskManager:
         self.last_scheduled = now
         return True
 
+    def _schedule_tick(self):
+        """功能：后台互斥调度并保留一次入队通知；输入：无；输出：是否新入队，不清掉未确认通知。"""
+        with self.lock:
+            now = self.clock()
+            if self._schedule_once():
+                self.scheduled_notice = now.isoformat()
+                return True
+            return False
+
     def _schedule(self):
         """功能：可关闭本地日历轮询；输入：内部事件；输出：按配置有限任务。"""
         while not self.stop_event.wait(1):
             try:
-                self.schedule_once()
+                self._schedule_tick()
             except Exception as exc:
                 self.alert("", "scheduler_error", "error", "调度失败", str(exc))

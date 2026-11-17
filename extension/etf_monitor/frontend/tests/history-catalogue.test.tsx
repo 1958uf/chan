@@ -14,13 +14,13 @@ import { health } from './fixtures';
 vi.mock('../src/components/Chart', () => ({ Chart: ({ title, option, hasData }: { title: string; option: EChartsOption; hasData: boolean }) => <section aria-label={title}><h2>{title}</h2><button disabled={!hasData}>导出 PNG</button><pre data-testid="history-chart-option">{JSON.stringify(option)}</pre>{!hasData && <p>当前范围没有可绘制数据；缺失不等于零。</p>}</section> }));
 
 // 以下固定样例仅用于测试：分组不来自精选观察池，周/月数值均为期末存量。
-const group: ShareGroupSummary = { group: '完整目录指数', asset_class: '宽基', total_shares: 200000000, delta_shares: 10000000, delta_pct: 5.26, increased: 1, decreased: 0, unchanged: 0, missing_count: 1, candidate_count: 1, total_count: 2, available_count: 1, comparable_count: 1, coverage_pct: 50, trade_date: '2026-10-30', quality: 'partial' };
-const overview: SharesOverview = { mode: 'demo', as_of: '2026-10-30', period: 'day', items: [], groups: [group], coverage: { total_count: 2, comparable_count: 1 }, notice: '固定目录分组样例' };
-const row: ShareHistoryItem = { date: '2026-10-23', group: group.group, total_shares: 100000000, delta_shares: 5000000, delta_pct: 5.26, comparable_count: 1, total_count: 2, coverage_pct: 50, quality: 'partial' };
-const history: SharesHistory = { mode: 'demo', frequency: 'day', notice: '固定份额历史口径；不是流量', items: [row, { ...row, date: '2026-10-30', total_shares: 200000000 }, { ...row, group: '另一指数', total_shares: 300000000 }] };
-const candidate: ETF = { code: '510999', name: '候选产品ETF', exchange: 'sh', group: '未分类', enabled: true, tags: ['候选'], asset_class: '未分类', tracking_index: null, classification_status: 'candidate', classification_evidence: '仅名称候选：指数变体尚未核验', catalogue_source: '测试交易所目录', discovered_at: '2026-10-30T16:00:00+08:00', manual_classification: false };
+const group: ShareGroupSummary = { group: '完整目录指数', asset_class: '宽基', total_shares: 200000000, delta_shares: 10000000, delta_pct: 5.26, increased: 1, decreased: 0, unchanged: 0, missing_count: 1, candidate_count: 1, total_count: 2, available_count: 1, comparable_count: 1, coverage_pct: 50, trade_date: '2025-10-30', quality: 'partial' };
+const overview: SharesOverview = { mode: 'demo', as_of: '2025-12-31', period: 'day', items: [], groups: [group], coverage: { total_count: 2, comparable_count: 1 }, notice: '固定目录分组样例' };
+const row: ShareHistoryItem = { date: '2025-10-23', group: group.group, total_shares: 100000000, delta_shares: 5000000, delta_pct: 5.26, comparable_count: 1, total_count: 2, coverage_pct: 50, quality: 'partial' };
+const history: SharesHistory = { mode: 'demo', frequency: 'day', notice: '固定份额历史口径；不是流量', items: [row, { ...row, date: '2025-10-30', total_shares: 200000000 }, { ...row, group: '另一指数', total_shares: 300000000 }] };
+const candidate: ETF = { code: '510999', name: '候选产品ETF', exchange: 'sh', group: '未分类', enabled: true, tags: ['候选'], asset_class: '未分类', tracking_index: null, classification_status: 'candidate', classification_evidence: '仅名称候选：指数变体尚未核验', catalogue_source: '测试交易所目录', discovered_at: '2025-10-30T16:00:00+08:00', manual_classification: false };
 const catalogue: CatalogueResponse = { mode: 'demo', items: [candidate, { ...candidate, code: '159999', name: '未分类产品ETF', exchange: 'sz', classification_status: 'unclassified', classification_evidence: '' }], total: 205, coverage: { sources: { '测试交易所目录': 205 }, candidate: 1, unclassified: 1 }, notice: '固定目录：候选需人工核验' };
-const task: Task = { id: 'catalogue-task-1', kind: 'catalogue', status: 'queued', progress: 0, created_at: '2026-10-30T16:00:00+08:00', message: '后台排队' };
+const task: Task = { id: 'catalogue-task-1', kind: 'catalogue', status: 'queued', progress: 0, created_at: '2025-10-30T16:00:00+08:00', message: '后台排队' };
 
 /** 功能：给页面提供真实通知组件；输入：页面节点；输出：测试渲染结果。 */
 function view(node: React.ReactNode) { return render(<ToastProvider>{node}</ToastProvider>); }
@@ -29,14 +29,14 @@ function blobText(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsText(blob); });
 }
 /** 功能：固定页面的份额和目录响应；输入：无；输出：接口监视器，不调用真实后端。 */
-function mockShares() { return { overview: vi.spyOn(api, 'sharesOverview').mockResolvedValue(overview), history: vi.spyOn(api, 'sharesHistory').mockResolvedValue(history), catalogue: vi.spyOn(api, 'catalogue').mockResolvedValue(catalogue) }; }
+function mockShares() { return { overview: vi.spyOn(api, 'sharesOverview').mockResolvedValue(overview), history: vi.spyOn(api, 'sharesHistory').mockResolvedValue(history), status: vi.spyOn(api, 'sharesHistoryStatus').mockResolvedValue({ mode: 'demo', items: [] }), catalogue: vi.spyOn(api, 'catalogue').mockResolvedValue(catalogue) }; }
 
  describe('纯份额历史', () => {
   it('仅使用 shares 接口，分组取 overview.groups 而非观察池，显示模式、口径和质量', async () => {
     const mocks = mockShares(); const etfs = vi.spyOn(api, 'etfs'); const legacy = vi.spyOn(api, 'history');
     view(<HistoryPage />);
     await screen.findByText(history.notice);
-    expect(mocks.history).toHaveBeenCalledWith({ start: '', end: '', frequency: 'day', group: '', code: '' });
+    expect(mocks.history).toHaveBeenCalledWith({ start: '2024-01-01', end: '2025-12-31', frequency: 'day', group: '', code: '' });
     expect(screen.getByLabelText('指数分组')).toHaveTextContent(group.group); expect(etfs).not.toHaveBeenCalled(); expect(legacy).not.toHaveBeenCalled();
     expect(screen.getByText(/API 模式：演示/)).toBeVisible();
     expect(screen.getAllByText('部分缺失')[0]).not.toHaveClass('good');
@@ -45,14 +45,35 @@ function mockShares() { return { overview: vi.spyOn(api, 'sharesOverview').mockR
     expect(screen.getByRole('link', { name: '旧版估算流量（验证辅助）' })).toHaveAttribute('href', '#/legacy-history');
     expect(screen.getByRole('link', { name: 'ETF 发现目录' })).toHaveAttribute('href', '#/catalogue');
   });
+  it('历史明细实际按50行切片翻页，图表和导出保留全部121条，重新查询回首页', async () => {
+    const mocks = mockShares();
+    const rows = Array.from({ length: 121 }, (_, index) => ({ ...row, date: new Date(Date.UTC(2024, 0, index + 1)).toISOString().slice(0, 10) }));
+    mocks.history.mockResolvedValue({ ...history, items: rows });
+    const blobs: Blob[] = []; vi.spyOn(URL, 'createObjectURL').mockImplementation(blob => { blobs.push(blob as Blob); return 'blob:pagination'; });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    view(<HistoryPage />); await screen.findByText(history.notice);
+    const panel = within(screen.getByRole('region', { name: '份额历史明细' }));
+    const pager = within(panel.getByRole('navigation', { name: '历史明细分页' }));
+    expect(panel.getAllByRole('row')).toHaveLength(51); expect(panel.getByText(rows[0].date)).toBeVisible(); expect(panel.queryByText(rows[50].date)).not.toBeInTheDocument();
+    const chart = screen.getByTestId('history-chart-option').textContent;
+    expect(JSON.parse(chart!).xAxis.data).toHaveLength(121);
+    await userEvent.click(pager.getByRole('button', { name: '下一页' }));
+    expect(panel.getAllByRole('row')).toHaveLength(51); expect(panel.getByText(rows[50].date)).toBeVisible(); expect(panel.queryByText(rows[0].date)).not.toBeInTheDocument();
+    await userEvent.click(pager.getByRole('button', { name: '下一页' }));
+    expect(panel.getAllByRole('row')).toHaveLength(22); expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled();
+    expect(screen.getByTestId('history-chart-option').textContent).toBe(chart); expect(mocks.history).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: '导出 JSON' })); expect(JSON.parse(await blobText(blobs[0])).items).toHaveLength(121);
+    await userEvent.click(screen.getByRole('button', { name: '查询历史' }));
+    expect(panel.getAllByRole('row')).toHaveLength(51); expect(pager.getByRole('button', { name: '上一页' })).toBeDisabled();
+  });
   it('day/week/month 查询携带 start/end/frequency/group/code，周月直接绘期末不日 sum', async () => {
     const mocks = mockShares(); mocks.history.mockImplementation(async filters => ({ ...history, frequency: filters?.frequency || 'day' }));
     view(<HistoryPage />); await screen.findByText(history.notice);
-    await userEvent.type(screen.getByLabelText('开始日期'), '2026-10-01'); await userEvent.type(screen.getByLabelText('结束日期'), '2026-10-30');
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2025-10-01' } }); fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2025-10-30' } });
     await userEvent.selectOptions(screen.getByLabelText('指数分组'), group.group); await userEvent.type(screen.getByLabelText('ETF 代码'), '510999');
     for (const frequency of ['week', 'month', 'day'] as const) {
       await userEvent.selectOptions(screen.getByLabelText('频率'), frequency); await userEvent.click(screen.getByRole('button', { name: '查询历史' }));
-      await waitFor(() => expect(mocks.history).toHaveBeenLastCalledWith({ start: '2026-10-01', end: '2026-10-30', frequency, group: group.group, code: '510999' }));
+      await waitFor(() => expect(mocks.history).toHaveBeenLastCalledWith({ start: '2025-10-01', end: '2025-10-30', frequency, group: group.group, code: '510999' }));
       await waitFor(() => expect(screen.getByRole('button', { name: '导出 JSON' })).toBeEnabled());
       const option = JSON.parse(screen.getByTestId('history-chart-option').textContent!);
       expect(option.series.map((line: { data: unknown }) => line.data)).toEqual([[1, 2], [3, null]]);
@@ -60,7 +81,7 @@ function mockShares() { return { overview: vi.spyOn(api, 'sharesOverview').mockR
     }
   });
   it('多产品独立绘线，显式 shares:null 不用 total_shares 补零或补值', () => {
-    const option = sharesHistoryChart([{ ...row, code: '510999', shares: 500000000 }, { ...row, code: '159999', shares: null, total_shares: 100000000 }, { ...row, date: '2026-10-30', code: '510999', shares: 600000000 }]) as { series: { data: unknown[]; name: string }[] };
+    const option = sharesHistoryChart([{ ...row, code: '510999', shares: 500000000 }, { ...row, code: '159999', shares: null, total_shares: 100000000 }, { ...row, date: '2025-10-30', code: '510999', shares: 600000000 }]) as { series: { data: unknown[]; name: string }[] };
     expect(option.series.map(line => line.data)).toEqual([[5, 6], [null, null]]); expect(option.series[0].name).toContain('510999');
   });
   it('缺份额、变化、可比数与覆盖显示横线，PNG 无数据不可导出', async () => {
@@ -81,7 +102,7 @@ function mockShares() { return { overview: vi.spyOn(api, 'sharesOverview').mockR
     await userEvent.type(screen.getByLabelText('ETF 代码'), '510999'); await userEvent.selectOptions(screen.getByLabelText('频率'), 'week');
     await userEvent.click(screen.getByRole('button', { name: '导出 JSON' }));
     const payload = JSON.parse(await blobText(blobs[0]));
-    expect(payload).toMatchObject({ mode: 'demo', frequency: 'day', notice: history.notice, filters: { code: '', frequency: 'day', start: '', end: '', group: '' }, items: [row] });
+    expect(payload).toMatchObject({ mode: 'demo', frequency: 'day', notice: history.notice, filters: { code: '', frequency: 'day', start: '2024-01-01', end: '2025-12-31', group: '' }, items: [row] });
     expect(payload.items[0]).not.toHaveProperty('nav'); expect(payload.items[0]).not.toHaveProperty('estimated_flow'); expect(payload.items[0]).not.toHaveProperty('score'); expect(payload.items[0]).not.toHaveProperty('price');
     await userEvent.click(screen.getByRole('button', { name: '导出 CSV' })); const csv = await blobText(blobs[1]);
     expect(csv).toContain('"# mode","demo"'); expect(csv).toContain('"# frequency","day"'); expect(csv).toContain('"# filters"'); expect(csv).toContain('"total_shares"'); expect(csv).not.toContain('estimated_flow');
@@ -97,7 +118,7 @@ function mockShares() { return { overview: vi.spyOn(api, 'sharesOverview').mockR
   it('API 失败、日期倒置和非法代码显式报错，失败查询不导出空文件', async () => {
     const mocks = mockShares(); mocks.history.mockRejectedValue(new Error('份额历史服务不可用'));
     view(<HistoryPage />); expect(await screen.findByText('读取失败')).toBeVisible(); expect(screen.getByRole('button', { name: '导出 JSON' })).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('开始日期'), '2026-10-30'); await userEvent.type(screen.getByLabelText('结束日期'), '2026-10-01'); await userEvent.click(screen.getByRole('button', { name: '查询历史' }));
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2025-10-30' } }); fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2025-10-01' } }); await userEvent.click(screen.getByRole('button', { name: '查询历史' }));
     expect(await screen.findByText('开始日期不能晚于结束日期')).toBeVisible(); expect(mocks.history).toHaveBeenCalledTimes(1);
     await userEvent.clear(screen.getByLabelText('开始日期')); await userEvent.type(screen.getByLabelText('ETF 代码'), 'bad'); await userEvent.click(screen.getByRole('button', { name: '查询历史' }));
     expect(await screen.findByText('ETF 代码必须是六位数字')).toBeVisible(); expect(mocks.history).toHaveBeenCalledTimes(1);

@@ -7,13 +7,15 @@ import baostock as bs
 from Strategies.chan.Chan import CChan
 from Strategies.chan.ChanConfig import CChanConfig
 from Common.CEnum import AUTYPE, DATA_SRC, KL_TYPE
-from DataAPI.SQLiteAPI import SQLite_API
-from DataAPI.sqlite_cache import ChanSqliteCache
+from DataBasis.sqlite_api import SQLite_API
+from DataBasis.sqlite_cache import ChanSqliteCache
+from DataBasis.paths import DEFAULT_STOCK_POOL_PATH, KLINE_DB_PATH
 from Strategies.chan.Plot.AnimatePlotDriver import CAnimateDriver
 from Strategies.chan.Plot.PlotDriver import CPlotDriver
 
-# 本地 K 线缓存数据库文件（chan.db，供 /scan 增量复用；替代原 CSV 缓存层）
-_DB_PATH = "chan.db"
+# 本地 K 线缓存数据库文件（market_data/kline_db/chan.db，供 /scan 增量复用；
+# 路径由 DataBasis.paths 统一定义，锚定项目根目录）
+_DB_PATH = KLINE_DB_PATH
 
 
 def _bs_login(max_retry: int = 3) -> None:
@@ -202,7 +204,7 @@ def run_scan_pool(pool_file, begin_time, end_time, lv_list, config, days=30, boa
     # 读取股票池
     if not os.path.exists(pool_file):
         print(f"股票池文件不存在：{pool_file}")
-        print("请新建 stock_pool.txt，每行写一个股票代码（如 600150 或 sz.000001）")
+        print("请新建 market_data/stock_pool/stock_pool.txt，每行写一个股票代码（如 600150 或 sz.000001）")
         return
 
     codes = []
@@ -213,7 +215,7 @@ def run_scan_pool(pool_file, begin_time, end_time, lv_list, config, days=30, boa
                 codes.append(normalize_code(line))
 
     if not codes:
-        print("股票池为空，请在 stock_pool.txt 中添加股票代码")
+        print("股票池为空，请在 market_data/stock_pool/stock_pool.txt 中添加股票代码")
         return
 
     # 板块过滤
@@ -342,7 +344,8 @@ if __name__ == "__main__":
     lv_list = [KL_TYPE.K_DAY]
 
     # scan 模式配置
-    scan_pool_file = "stock_pool.txt"  # 股票池文件路径
+    # 股票池文件路径（market_data/stock_pool/stock_pool.txt，由 DataBasis.paths 统一定义）
+    scan_pool_file = DEFAULT_STOCK_POOL_PATH
     scan_days = 5                      # 只看最近 N 天的买点（0=全部历史）
 
     config = CChanConfig({

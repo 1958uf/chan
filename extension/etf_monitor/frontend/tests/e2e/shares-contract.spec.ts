@@ -6,7 +6,7 @@ import { health } from '../fixtures';
 test.describe.configure({ timeout: 60000 });
 const groupName = '沪深300 / 核心';
 const bondGroup = '国债';
-const asOf = '2026-10-28';
+const asOf = '2025-10-28';
 const token = 'shares-contract-token';
 type Period = 'day' | 'week' | 'month';
 const periodNames: Record<Period, string> = { day: '日', week: '周', month: '月' };
@@ -32,7 +32,7 @@ interface MockOptions { empty?: boolean; mode?: 'live' | 'demo'; unknownMode?: b
 
 /** 功能：创建固定日周月期末历史；输入：频率；输出：包含多线、空点与原始份单位的历史记录。 */
 function historyItems(frequency: Period) {
-  const dates = frequency === 'day' ? ['2026-10-26', '2026-10-27', asOf] : frequency === 'week' ? ['2026-10-16', '2026-10-23', asOf] : ['2026-08-31', '2026-09-30', asOf];
+  const dates = frequency === 'day' ? ['2025-10-26', '2025-10-27', asOf] : frequency === 'week' ? ['2025-10-16', '2025-10-23', asOf] : ['2025-08-31', '2025-09-30', asOf];
   return products.flatMap((item, index) => dates.map((date, point) => ({ date, code: item.code, name: item.name, group: item.group, asset_class: item.asset_class, total_shares: index === 2 || (index === 0 && point === 1) ? null : [100000000, 110000000, item.shares][point], delta_shares: index === 2 || point < 2 ? null : item.delta_shares, delta_pct: index === 2 || point < 2 ? null : item.delta_pct, comparable_count: index === 2 ? null : 1, total_count: 1, coverage_pct: index === 2 ? null : 100, quality: index === 2 || (index === 0 && point === 1) ? 'missing' : 'partial', reason: index === 2 ? '从未采集份额' : point === 1 && index === 0 ? '该期缺数' : '', source: product.source })));
 }
 
@@ -71,7 +71,8 @@ async function sharesContract(page: Page, options: MockOptions = {}) {
       const frequency = (query.frequency || 'day') as Period;
       const items = options.empty ? [] : filter(historyItems(frequency), query).filter(item => (!query.start || item.date >= query.start) && (!query.end || item.date <= query.end));
       payload = { items, frequency, mode: options.empty ? 'live' : mode, notice, total: items.length, calendar_complete: !options.empty };
-    } else if (method === 'GET' && path === '/api/catalogue') {
+    } else if (method === 'GET' && path === '/api/shares/history/status') payload = { mode, items: [] };
+    else if (method === 'GET' && path === '/api/catalogue') {
       const items = options.empty ? [] : filter(catalogue, query);
       payload = { items: items.slice(Number(query.offset || 0), Number(query.offset || 0) + Number(query.limit || 100)), total: items.length, mode: options.empty ? 'live' : mode, coverage: { confirmed: options.empty ? 0 : catalogue.filter(item => item.classification_status === 'confirmed').length, candidate: options.empty ? 0 : catalogue.filter(item => item.classification_status === 'candidate').length, sources: { [candidate.catalogue_source]: options.empty ? 0 : catalogue.length }, notice: '目录发现不保证分类完整' } };
     } else if (method === 'POST' && path === '/api/catalogue/classify' && body) {
@@ -158,13 +159,13 @@ test('份额契约：编码分组、缺份额成员与候选分离、多线断�
   await page.getByLabel('契约核心ETF乙 · 510310', { exact: true }).uncheck();
   await expect.poll(async () => (await chartLines(page, '成员份额多线对比')).length).toBe(2);
   for (const period of ['week', 'month'] as const) {
-    const pending = page.waitForResponse(response => matches(response.request(), '/api/shares/history', { code: '510300', frequency: period, start: '2026-05-01', end: asOf }));
+    const pending = page.waitForResponse(response => matches(response.request(), '/api/shares/history', { code: '510300', frequency: period, start: '2024-01-01', end: asOf }));
     await page.getByRole('combobox', { name: '比较周期', exact: true }).selectOption(period); await pending;
     await expect.poll(async () => (await chartLines(page, '成员份额多线对比'))[0].data).toEqual([1, null, 1.2]);
   }
   expect(mock.requests.some(item => item.path === `/api/shares/groups/${encodeURIComponent(groupName)}` && item.query.period === 'day')).toBe(true);
   expect(mock.requests.some(item => item.path === '/api/catalogue' && item.query.group === groupName && item.query.limit === '5000')).toBe(true);
-  await queried(page, `/api/shares/groups/${encodeURIComponent(groupName)}`, { period: 'month', as_of: '2026-10-27' }, () => page.getByLabel('统计日期').fill('2026-10-27'));
+  await queried(page, `/api/shares/groups/${encodeURIComponent(groupName)}`, { period: 'month', as_of: '2025-10-27' }, () => page.getByLabel('统计日期').fill('2025-10-27'));
   await expect(panel(page, '分组统计')).toContainText('覆盖'); expect(mock.unexpected).toEqual([]);
 });
 
@@ -174,7 +175,7 @@ for (const frequency of ['day', 'week', 'month'] as const) {
     await expect(page.getByRole('heading', { name: '历史份额', exact: true })).toBeVisible();
     await expect(page.getByText('API 模式：演示（固定样例，非真实市场） · 返回频率：日', { exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: '频率', exact: true }).selectOption(frequency); await page.getByRole('combobox', { name: '指数分组', exact: true }).selectOption(groupName);
-    const start = frequency === 'day' ? '2026-10-26' : frequency === 'week' ? '2026-10-16' : '2026-08-31';
+    const start = frequency === 'day' ? '2025-10-26' : frequency === 'week' ? '2025-10-16' : '2025-08-31';
     await page.getByLabel('开始日期', { exact: true }).fill(start); await page.getByLabel('结束日期', { exact: true }).fill(asOf);
     await queried(page, '/api/shares/history', { frequency, group: groupName, start, end: asOf }, () => page.getByRole('button', { name: '查询历史', exact: true }).click());
     const title = `历史${periodNames[frequency]}份额（亿份）`; const lines = await chartLines(page, title);

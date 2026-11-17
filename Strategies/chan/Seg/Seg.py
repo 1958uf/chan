@@ -9,7 +9,7 @@ from ..Bi.Bi import CBi
 from Common.CEnum import BI_DIR, MACD_ALGO, TREND_LINE_SIDE
 from Common.ChanException import CChanException, ErrCode
 from ..KLine.KLine_Unit import CKLine_Unit
-from Math.TrendLine import CTrendLine
+from technical_indicator.TrendLine import CTrendLine
 
 from .EigenFX import CEigenFX
 

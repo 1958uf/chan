@@ -161,6 +161,27 @@ def overview(request: Request, as_of: date | None = None, period: Period = "day"
     return build_overview(state(request), as_of, period, asset_class, group)
 
 
+@shares_router.get("/shares/history/status")
+def history_status(request: Request, start: date | None = None, end: date | None = None,
+                   group: Group | None = None, code: Code | None = None):
+    """功能：展示逐ETF历史目标及真实缺口；输入：范围、分类或代码；输出：完成、部分、查询失败和待核验上市日。"""
+    app_state = state(request)
+    etfs = (pool(app_state, group=group, code=code, include_disabled=True) if code else
+            app_state.repository.catalogue(classification_status="confirmed", enabled=True, group=group, limit=5000))
+    date_range(start, end, app_state.clock().date(), max_days=10000)
+    saved = app_state.repository.history_progress()["per_code"]
+    entries = {}
+    latest_end = app_state.tasks.history_end(etfs)
+    for item in etfs:
+        previous = saved.get(item.code, {})
+        left = start or (date.fromisoformat(previous["target_start"]) if previous else getattr(app_state.settings, "history_start", date(2024, 1, 1)))
+        right = end or (date.fromisoformat(previous["target_end"]) if previous else latest_end)
+        entries.update(app_state.repository.history_progress([item], left, right)["per_code"])
+    statuses = {name: sum(item["status"] == name for item in entries.values()) for name in ("completed", "partial", "queryFailed")}
+    return {"items": list(entries.values()), "per_code": entries, "summary": statuses, "total": len(entries),
+            "notice": "缺口按真实交易日及上市范围核验；上市日期未知需核验，不从最早份额反推。取消或超时后请resume续跑。"}
+
+
 @shares_router.get("/shares/groups/{group}")
 def group_detail(request: Request, group: Annotated[str, Path(min_length=1, max_length=40)],
                  as_of: date | None = None, period: Period = "day"):
@@ -183,18 +204,28 @@ def history(request: Request, start: date | None = None, end: date | None = None
     """功能：查询日周月期末存量历史；输入：范围、分类/代码和有界分页；输出：频率、质量与历史行。"""
     from ..analysis.shares import share_history
     app_state = state(request)
-    right = end or app_state.clock().date()
-    left = start or right - timedelta(days=40)
-    date_range(left, right, app_state.clock().date())
     # 禁用表示停止后续采集，不能抹掉已采集成员的历史；上市/退市边界由纯计算契约处理。
     etfs = pool(app_state, group=group, code=code, include_disabled=True)
+    right = end or app_state.tasks.history_end(etfs, published=True)
+    left = start or getattr(app_state.settings, "history_start", date(2024, 1, 1))
+    date_range(left, right, app_state.clock().date())
     records, calendar, notice, complete = load_data(app_state, etfs, left - timedelta(days=65), right)
+    # 完整性必须覆盖历史目标，不能仅用最早已采集日期隐藏头部缺口。
+    required = min((max(left, item.listed_on) if item.listed_on else left for item in etfs), default=left)
+    complete = app_state.repository.calendar_covers(required, right)
+    # 全目标未闭环仍可展示已有明确覆盖区间的历史，完整性单独返回，不能抹掉已保存数据。
+    if complete:
+        calendar = app_state.repository.calendar_days(start=left - timedelta(days=65), end=right, limit=10000)
+    else:
+        notice += " 历史目标日历覆盖不完整，已知区间仅作部分展示，请回填并核验缺口。"
     period_count = sum(left <= day <= right for day in calendar)
     if period_count * len({item.group for item in etfs}) > 100000:
         raise HTTPException(422, "历史分组计算超过10万组日预算，请缩小日期范围或按group/code筛选")
     items = share_history(etfs, records, calendar, left, right, frequency=frequency)
     return {"items": items[offset:offset + limit], "total": len(items), "frequency": frequency,
-            "mode": app_state.settings.mode, "notice": notice, "calendar_complete": complete}
+            "mode": app_state.settings.mode, "notice": notice, "calendar_complete": complete,
+            "start": str(left), "end": str(right), "date_selection": "explicit" if end else "latest_published",
+            "history_progress": app_state.repository.history_progress(etfs, left, right)["per_code"]}
 
 
 @shares_router.get("/shares/export")

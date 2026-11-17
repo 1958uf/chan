@@ -7,12 +7,12 @@ from .BuySellPoint.BSPointConfig import CBSPointConfig
 from Common.CEnum import TREND_TYPE
 from Common.ChanException import CChanException, ErrCode
 from Common.func_util import _parse_inf
-from Math.BOLL import BollModel
-from Math.Demark import CDemarkEngine
-from Math.KDJ import KDJ
-from Math.MACD import CMACD
-from Math.RSI import RSI
-from Math.TrendModel import CTrendModel
+from technical_indicator.BOLL import BollModel
+from technical_indicator.Demark import CDemarkEngine
+from technical_indicator.KDJ import KDJ
+from technical_indicator.MACD import CMACD
+from technical_indicator.RSI import RSI
+from technical_indicator.TrendModel import CTrendModel
 from .Seg.SegConfig import CSegConfig
 from .ZS.ZSConfig import CZSConfig
 

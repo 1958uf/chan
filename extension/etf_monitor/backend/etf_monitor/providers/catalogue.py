@@ -11,7 +11,7 @@ from zipfile import BadZipFile
 from pydantic import ValidationError
 
 from ..models import ETF
-from .base import ProviderError, parse_date
+from .base import ProviderError, SHANGHAI, parse_date
 from .live import HEADERS, LiveProvider
 
 # 仅收录已核对的核心产品代码，不能用名称包含“300”等数字扩大同指数成员。
@@ -166,6 +166,109 @@ def classify_etf(code: str, name: str, exchange: str, *, tracking_index: str | N
     return result
 
 
+def _listing_date(value, provider: LiveProvider) -> date | None:
+    """功能：核验明确的上市交易日；输入：官方日期字段；输出：日期或未知，异常值拒绝。
+
+    仅接收上市日期字段，不以成立日、募集日或首条份额日期推算；周末和未来日期拒绝。
+    """
+    text = _text(value)
+    if not text:
+        return None
+    listed = parse_date(text)
+    if listed > provider.clock().astimezone(SHANGHAI).date() or listed.weekday() >= 5:
+        raise ValueError("上市交易日不能是未来日期或周末")
+    return listed
+
+
+def _sse_listing_dates(provider: LiveProvider) -> dict[str, date]:
+    """功能：有界读取沪市官方ETF清单；输入：提供器；输出：代码到上市交易日映射。
+
+    官网：https://www.sse.com.cn/assortment/fund/etf/list/ 。其公开脚本
+    /xhtml/home/2021public/querySearch/search_fund_2021.js 使用 commonSoaQuery.do、
+    sqlId=FUND_LIST；原始字段为 fundCode、listingDate（不是日份额目录的 STAT_DATE）。
+    每页500条、最多10页；清单只作日期补充，不冒充历史成员清单。
+    """
+    source = "sse:listing_dates"
+    result, seen, total = {}, set(), None
+    for page in range(1, 11):
+        payload = provider.http.json(source, "https://query.sse.com.cn/commonSoaQuery.do", params={
+            "sqlId": "FUND_LIST", "fundType": "00",
+            "subClass": "01,02,03,04,06,08,09,31,32,33,34,35,36,37,38",
+            "isPagination": "true", "pageHelp.pageSize": "500", "pageHelp.pageNo": str(page),
+        }, headers={**HEADERS, "Referer": "https://www.sse.com.cn/assortment/fund/etf/list/"})
+        try:
+            if not isinstance(payload, dict) or not isinstance(payload.get("result"), list):
+                raise ValueError("缺少result数组")
+            rows = payload["result"]
+            reported = payload.get("pageHelp", {}).get("total")
+            if reported is not None:
+                count = int(reported)
+                if not 0 <= count <= 5000 or total is not None and total != count:
+                    raise ValueError("目录总数非法、超限或分页变化")
+                total = count
+            if len(rows) > 500 or len(seen) + len(rows) > 5000:
+                raise ValueError("上市日期清单超过有界分页上限")
+            for row in rows:
+                code = _text(row["fundCode"])
+                if not re.fullmatch(r"5\d{5}", code) or code in seen:
+                    raise ValueError("清单代码非法或分页重复")
+                seen.add(code)
+                listed = _listing_date(row.get("listingDate"), provider)
+                if listed is not None:
+                    result[code] = listed
+            if total is not None and len(seen) > total:
+                raise ValueError("返回数量超过目录总数")
+            if total is not None and len(seen) == total or total is None and len(rows) < 500:
+                return result
+            if not rows:
+                raise ValueError("上市日期清单分页提前为空")
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ProviderError(source, f"沪市上市日期清单格式错误：{exc}") from exc
+    raise ProviderError(source, "上市日期清单分页超过10页或被截断")
+
+
+def enrich_listing_dates(provider: LiveProvider, etfs: list[ETF]) -> list[ETF]:
+    """功能：批量补齐上市交易日；输入：提供器与ETF列表；输出：保留顺序及已有日期的列表。
+
+    由主流程按需调用，不自动改变目录同步契约。每个缺失日期的市场只读一次有界清单，
+    不逐ETF请求、不调用AKShare。失败或字段缺失时 listed_on 保持 None，
+    现有 catalogue_source 追加 listed_on=unknown 与原因；成功追加官方字段证据。
+    不修改传入对象及分类、发现日期等其他字段。
+    """
+    if len(etfs) > 5000:
+        raise ProviderError("validation", "日期补全标的超过5000上限")
+    dates, failures = {}, {}
+    for exchange in ("sh", "sz"):
+        if not any(etf.exchange == exchange and etf.listed_on is None for etf in etfs):
+            continue
+        try:
+            dates[exchange] = (_sse_listing_dates(provider) if exchange == "sh" else
+                               {etf.code: etf.listed_on for etf in _szse_catalogue(provider, provider.clock().date())
+                                if etf.listed_on is not None})
+        except ProviderError as exc:
+            dates[exchange] = {}
+            failures[exchange] = f"{exc.source}:{exc.status}"
+    result = []
+    for etf in etfs:
+        if etf.listed_on is not None:
+            result.append(etf)
+            continue
+        listed = dates.get(etf.exchange, {}).get(etf.code)
+        if listed is not None and etf.delisted_on is not None and listed >= etf.delisted_on:
+            listed = None  # 生命周期冲突不能通过model_copy绕过模型校验。
+            reason = "退出日期冲突"
+        else:
+            reason = failures.get(etf.exchange, "官方清单未提供上市日期")
+        evidence = ("https://query.sse.com.cn/commonSoaQuery.do?sqlId=FUND_LIST#listingDate"
+                    if etf.exchange == "sh" else
+                    "https://fund.szse.cn/api/report/ShowReport?CATALOGID=1000_lf#上市日期")
+        metadata = (f"listed_on={listed.isoformat()};listing_source={evidence}" if listed is not None else
+                    f"listed_on=unknown;listing_reason={reason}")
+        result.append(etf.model_copy(update={"listed_on": listed,
+                      "catalogue_source": f"{etf.catalogue_source or 'unknown'}|{metadata}"}))
+    return result
+
+
 def _build_etf(row: dict, exchange: str, provider: LiveProvider, source: str, source_date: date | None) -> ETF:
     """功能：规范目录行且记录真实日期来源；输入：交易所行；输出：兼容旧模型的ETF。"""
     raw = _text(row.get("SEC_CODE") if exchange == "sh" else row.get("基金代码"))
@@ -182,7 +285,7 @@ def _build_etf(row: dict, exchange: str, provider: LiveProvider, source: str, so
     manager = _text(row.get("MANAGER") or row.get("基金管理人")) or None
     fields = classify_etf(code, name, exchange, tracking_index=index, index_source=source)
     dated_source = source + (f":{source_date.isoformat()}" if source_date else ":latest（源未提供统计日）")
-    return ETF(code=code, name=name, exchange=exchange, listed_on=parse_date(listed) if listed else None,
+    return ETF(code=code, name=name, exchange=exchange, listed_on=_listing_date(listed, provider),
                manager=manager, catalogue_source=dated_source, discovered_at=provider.clock(), **fields)
 
 

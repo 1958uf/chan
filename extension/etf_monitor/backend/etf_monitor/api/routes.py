@@ -28,7 +28,7 @@ class ETFInput(ETF):
 class TaskInput(BaseModel):
     """任务参数：仅接受预定义类别和六位文本代码。"""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["refresh", "backfill", "holders", "market", "calendar", "catalogue", "shares"]
+    kind: Literal["refresh", "backfill", "holders", "market", "calendar", "catalogue", "shares", "shares_history"]
     interval: Literal["day", "1m", "5m"] = "day"
     start: date | None = None
     end: date | None = None
@@ -384,6 +384,21 @@ def submit_task(request: Request, body: TaskInput):
     try:
         return state(request).tasks.submit(body.kind, body.start, body.end, body.codes, interval=body.interval,
                                            group=body.group, asset_class=body.asset_class)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OverflowError as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/tasks/{identifier}/resume")
+def resume_task(request: Request, identifier: str):
+    """功能：按原目标续跑历史缺口；输入：历史任务ID；输出：任务或404/422/429。"""
+    try:
+        return state(request).tasks.resume(identifier)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except OverflowError as exc:

@@ -39,6 +39,27 @@ class LiveProvider:
 
     def shares(self, start: date, end: date, etfs) -> list[ShareRecord]:
         """功能：采集沪深历史日份额；输入：日期范围、ETF列表；输出：份单位记录。"""
+        result = self._shares(start, end, etfs)
+        require_rows(result["records"], "exchange:shares")
+        if result["missing_codes"]:
+            raise ProviderError("exchange:shares", "部分ETF在指定范围无份额记录，不能标记完整成功")
+        return result["records"]
+
+    def shares_partial(self, start: date, end: date, etfs) -> dict:
+        """功能：保留有效的部分日份额；输入：日期范围、ETF列表；输出：records和missing_codes。
+
+        missing_codes 为启用标的中整个请求窗没有记录的有序代码列表（包括上市前空窗），
+        不代表逐交易日完整性。全空返回空列表及缺失代码，不将无记录伪造为零；
+        网络、日期、单位、分页及冲突异常仍抛出，不静默吞掉数据源错误。
+        """
+        return self._shares(start, end, etfs)
+
+    def _shares(self, start: date, end: date, etfs) -> dict:
+        """功能：共用严格份额解析；输入：起止日期与标的；输出：去重记录及整窗缺失代码。
+
+        上市前份额可能是成立后待上市份额，不进入上市交易日历史；先核日期及数值再过滤，
+        既不把首份额日当上市日，也不通过生命周期过滤掩盖错误快照或单位。
+        """
         self._range(start, end)
         selected = {e.code: e for e in etfs if e.enabled}
         records = []
@@ -64,8 +85,10 @@ class LiveProvider:
                         if actual != current:
                             raise ValueError("统计日期与请求不符，拒绝最新快照冒充历史")
                         raw_shares = number(row["TOT_VOL"])
-                        records.append(ShareRecord(code=code, trade_date=actual,
-                            shares=float(Decimal(str(raw_shares)) * 10000), **self._meta("sse:shares")))
+                        record = ShareRecord(code=code, trade_date=actual,
+                            shares=float(Decimal(str(raw_shares)) * 10000), **self._meta("sse:shares"))
+                        if selected[code].listed_on is None or actual >= selected[code].listed_on:
+                            records.append(record)
                 except (ValueError, KeyError, TypeError) as exc:
                     raise ProviderError("sse:shares", f"日份额格式错误: {exc}") from exc
                 current += timedelta(days=1)
@@ -94,15 +117,15 @@ class LiveProvider:
                         actual = parse_date(row["日期"])
                         if not current <= actual <= stop:
                             raise ValueError("深市历史返回日期不匹配")
-                        records.append(ShareRecord(code=code, trade_date=actual,
-                            shares=number(row["基金规模(份)"]), **self._meta("szse:shares")))
+                        record = ShareRecord(code=code, trade_date=actual,
+                            shares=number(row["基金规模(份)"]), **self._meta("szse:shares"))
+                        if selected[code].listed_on is None or actual >= selected[code].listed_on:
+                            records.append(record)
                 except (ValueError, KeyError, TypeError, ImportError, BadZipFile, OSError) as exc:
                     raise ProviderError("szse:shares", f"日份额Excel格式错误: {exc}") from exc
                 current = stop + timedelta(days=1)
-        require_rows(records, "exchange:shares")
-        if set(selected) - {record.code for record in records}:
-            raise ProviderError("exchange:shares", "部分ETF在指定范围无份额记录，不能标记完整成功")
-        return self._deduplicate(records, "trade_date", "exchange:shares")
+        records = self._deduplicate(records, "trade_date", "exchange:shares")
+        return {"records": records, "missing_codes": sorted(set(selected) - {record.code for record in records})}
 
     def _deduplicate(self, records, field, source):
         """功能：拒绝同日冲突并消除重复；输入：记录、时间字段；输出：有序记录。"""

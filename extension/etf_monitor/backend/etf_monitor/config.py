@@ -5,6 +5,7 @@
 import json
 import os
 from pathlib import Path
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,6 +28,8 @@ class Settings(BaseModel):
     request_timeout: int = Field(default=15, ge=1, le=60)
     max_retries: int = Field(default=2, ge=0, le=4)
     max_backfill_days: int = Field(default=366, ge=1, le=3650)
+    history_start: date = date(2024, 1, 1)
+    history_task_timeout: int = Field(default=600, ge=30, le=3600)
     alert_cooldown_seconds: int = Field(default=1800, ge=1)
     shares_alert_pct: float = Field(default=2.0, gt=0, le=100)
     token: str | None = None

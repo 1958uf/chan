@@ -192,6 +192,20 @@ class Repository:
                               [str(end)] + list(codes))
             return {row[0]: date.fromisoformat(row[1]) for row in rows}
 
+    def share_published_dates(self, codes, end):
+        """功能：读日历内无质量异常或多源冲突的披露日；输入：代码与截止；输出：逐代码最近有效日。"""
+        if not codes:
+            return {}
+        if len(codes) > 5000:
+            raise ValueError("历史成员超过5000上限")
+        with self.connection() as db:
+            rows = db.execute(f"SELECT code,MAX(day) FROM (SELECT code,day FROM records "
+                f"WHERE kind='shares' AND day<=? AND day IN (SELECT day FROM calendar) "
+                f"AND code IN ({','.join('?' for _ in codes)}) GROUP BY code,day "
+                "HAVING MIN(json_extract(payload,'$.quality') IN ('valid','demo'))=1 "
+                "AND COUNT(DISTINCT json_extract(payload,'$.shares'))=1) GROUP BY code", [str(end)] + list(codes))
+            return {row[0]: date.fromisoformat(row[1]) for row in rows}
+
     @staticmethod
     def identity(kind, record):
         """功能：建立业务键；输入：类别与记录；输出：唯一键、标的、日期。"""
@@ -207,8 +221,9 @@ class Repository:
             key = f"{code}:{stamp}:{getattr(record, 'interval', '')}"
         return key, code, stamp[:10]
 
-    def save_records(self, batches: dict, changed_at: datetime, *, calendar=None, calendar_request=None):
-        """功能：原子保存记录、日历覆盖和修订；输入：批次、保存时钟、可选日历；输出：变化数。"""
+    def save_records(self, batches: dict, changed_at: datetime, *, calendar=None, calendar_request=None,
+                     history=None):
+        """功能：原子保存记录、日历及历史进度；输入：批次、时钟和可选窗口上下文；输出：变化数。"""
         # 提前验证全部数据，避免一半成功后遇到非法记录。
         validated = [(kind, RECORD_MODELS[kind].model_validate(record.model_dump() if hasattr(record, "model_dump") else record))
                      for kind, records in batches.items() for record in records]
@@ -236,7 +251,83 @@ class Repository:
                 changed += 1
             if calendar is not None:
                 self._save_calendar(db, calendar, calendar_request, changed_at)
+            if history is not None:
+                self._save_history(db, history, changed_at)
         return changed
+
+    @staticmethod
+    def _history_entry(db, etf, start, end, previous=None):
+        """功能：按上市范围与交易日核验全历史缺口；输入：事务、成员及目标；输出：可续跑进度，不反推上市日。"""
+        from datetime import timedelta
+        left = max(start, etf.listed_on) if etf.listed_on else start
+        right = min(end, etf.delisted_on - timedelta(days=1)) if etf.delisted_on else end
+        days = {row[0] for row in db.execute("SELECT day FROM calendar WHERE day>=? AND day<=?", (str(left), str(right)))}
+        rows = db.execute("SELECT day,MIN(json_extract(payload,'$.quality') IN ('valid','demo')) AS valid,"
+                          "COUNT(DISTINCT json_extract(payload,'$.shares')) AS variants FROM records "
+                          "WHERE kind='shares' AND code=? AND day>=? AND day<=? GROUP BY day",
+                          (etf.code, str(left), str(right)))
+        available = {row[0] for row in rows if row[1] and row[2] == 1 and row[0] in days}
+        intervals = [(date.fromisoformat(row[0]), date.fromisoformat(row[1])) for row in
+                     db.execute("SELECT start,end FROM calendar_coverage ORDER BY start,end")]
+        pending, coverage, cursor = [], [], left
+        while cursor <= right:
+            last = min(right, cursor + timedelta(days=6))
+            boundary = cursor
+            for first, final in intervals:
+                if final < boundary:
+                    continue
+                if first > boundary:
+                    break
+                boundary = final + timedelta(days=1)
+                if boundary > last:
+                    break
+            covered = boundary > last
+            missing = {day for day in days if str(cursor) <= day <= str(last)} - available
+            item = {"start": str(cursor), "end": str(last)}
+            (coverage if covered and not missing else pending).append(item)
+            cursor = last + timedelta(days=1)
+        diagnostics = (previous or {}).get("diagnostics", [])[-200:]
+        failed = bool(diagnostics and diagnostics[-1].get("status") == "queryFailed")
+        status = "completed" if not pending and etf.listed_on else "queryFailed" if failed and pending else "partial"
+        return {"code": etf.code, "exchange": etf.exchange, "listed_on": str(etf.listed_on) if etf.listed_on else None,
+                "listing_status": "verified" if etf.listed_on else "pending_verification",
+                "notice": "" if etf.listed_on else "上市交易日未知，待核验；最早份额记录不作为上市日期",
+                "target_start": str(left), "target_end": str(right), "target": {"start": str(left), "end": str(right)},
+                "earliest": min(available, default=None), "latest": max(available, default=None),
+                "expected_count": len(days), "available_count": len(available), "gaps": sorted(days - available),
+                "pending": pending, "coverage": coverage, "diagnostics": diagnostics, "status": status}
+
+    def _save_history(self, db, context, changed_at):
+        """功能：事务内同步窗口证据和逐代码进度；输入：连接、上下文、时钟；输出：无。"""
+        row = db.execute("SELECT payload FROM metadata WHERE key='history_progress'").fetchone()
+        progress = json.loads(row[0]) if row else {"per_code": {}}
+        entries = progress.setdefault("per_code", {})
+        for etf in context["etfs"]:
+            previous = entries.get(etf.code, {})
+            if context.get("window"):
+                previous = {**previous, "diagnostics": previous.get("diagnostics", []) + [
+                    {**context["window"], **context.get("diagnostics", {}).get(etf.code, {}),
+                     "task_id": context.get("task_id"), "checked_at": changed_at.isoformat()}]}
+            entry = self._history_entry(db, etf, context["start"], context["end"], previous)
+            entry.update(updated_at=changed_at.isoformat(), task_id=context.get("task_id"))
+            entries[etf.code] = entry
+        progress["updated_at"] = changed_at.isoformat()
+        db.execute("INSERT INTO metadata VALUES('history_progress',?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload", (encode(progress),))
+
+    def history_progress(self, etfs=None, start=None, end=None):
+        """功能：读取或重新核验上市范围历史进度；输入：可选成员和目标；输出：逐代码进度。"""
+        if etfs is None:
+            return self.document("metadata", "history_progress") or {"per_code": {}}
+        with self.connection() as db:
+            row = db.execute("SELECT payload FROM metadata WHERE key='history_progress'").fetchone()
+            saved = json.loads(row[0]) if row else {"per_code": {}}
+            entries = {}
+            for etf in etfs:
+                previous = saved.get("per_code", {}).get(etf.code, {})
+                left = start or (date.fromisoformat(previous["target_start"]) if previous else date(2024, 1, 1))
+                right = end or (date.fromisoformat(previous["target_end"]) if previous else date.today())
+                entries[etf.code] = self._history_entry(db, etf, left, right, previous)
+            return {"per_code": entries, "updated_at": saved.get("updated_at")}
 
     def records(self, kind, code=None, start=None, end=None, limit=1000, offset=0, newest=False, codes=None, known_at=None, day_known=False, interval=None):
         """功能：有界查询记录；输入：过滤与分页；输出：规范化模型列表。"""

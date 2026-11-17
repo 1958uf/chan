@@ -29,7 +29,7 @@ export interface SourceHealth { source: string; status: string; last_success?: s
 export interface Health { mode: 'live' | 'demo'; status: string; now: string; sources: SourceHealth[]; scheduler_enabled: boolean }
 export interface ETFDetail { etf: ETF; analysis: Analysis; shares: ShareRecord[]; quotes: QuoteRecord[]; bars: BarRecord[]; navs: NavRecord[]; holders: HolderRecord[] }
 export interface Alert { id: string | number; code: string; kind: string; severity: string; title: string; message: string; created_at: string; acknowledged: boolean }
-export type TaskKind = 'refresh' | 'backfill' | 'holders' | 'market' | 'calendar' | 'catalogue' | 'shares';
+export type TaskKind = 'refresh' | 'backfill' | 'holders' | 'market' | 'calendar' | 'catalogue' | 'shares' | 'shares_history';
 export interface TaskRequest { kind: TaskKind; start?: string; end?: string; codes?: string[]; interval?: 'day' | '1m' | '5m'; group?: string; asset_class?: string }
 export interface Task { id: string; kind: TaskKind; status: string; progress: number; message: string; created_at: string; finished_at?: string | null; start?: string; end?: string; codes?: string[]; interval?: 'day' | '1m' | '5m'; group?: string; asset_class?: string; errors?: string[] }
 export interface Settings { mode: 'live' | 'demo'; scheduler_enabled: boolean; quote_interval: number; request_timeout: number; max_retries: number; max_backfill_days: number; alert_cooldown_seconds: number; shares_alert_pct: number; [key: string]: unknown }
@@ -42,6 +42,14 @@ export type ShareFrequency = SharePeriod;
 export interface SharesOverviewParams { as_of?: string; period?: SharePeriod; asset_class?: string; group?: string }
 export interface ShareGroupParams { as_of?: string; period?: SharePeriod }
 export interface SharesHistoryParams { start?: string; end?: string; frequency?: ShareFrequency; group?: string; code?: string }
+/** 历史补采状态与曲线分开：缺失计数、上市交易日和任务终态均以后端证据为准。 */
+export interface SharesHistoryStatusItem {
+  code: string; name: string; target_start: string | null; listed_on: string | null;
+  earliest_date: string | null; latest_date: string | null; record_count: number | null; missing_count: number | null;
+  status: string; message: string;
+}
+export interface SharesHistoryStatusResponse { items: SharesHistoryStatusItem[]; mode: ApiMode }
+export interface SharesHistoryStatusParams { codes?: string; group?: string; asset_class?: string }
 export interface CatalogueParams { asset_class?: string; group?: string; classification_status?: Exclude<ClassificationStatus, 'unknown'>; q?: string; limit?: number; offset?: number }
 export interface ExportSharesParams { as_of?: string; period?: SharePeriod; group?: string }
 /** 纯份额产品指标：份额及增减单位为份，比例单位为百分比，缺失数值保留空值。 */

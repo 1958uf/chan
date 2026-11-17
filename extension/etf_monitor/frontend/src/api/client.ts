@@ -2,7 +2,7 @@ import type {
   Analysis, Alert, ApiMode, CatalogueCoverage, CatalogueParams, CatalogueResponse, ClassificationRequest, ClassificationStatus,
   Dashboard, ETF, ETFDetail, ETFInput, ExportSharesParams, GroupSummary, Health, HistoryItem, HolderRecord, ListResponse,
   Quality, Settings, SettingsUpdate, ShareGroupParams, ShareGroupResponse, ShareGroupSummary, ShareItem, SharePeriod,
-  SharesCoverage, SharesHistoryItem, SharesHistoryParams, SharesHistoryResponse, SharesOverview, SharesOverviewParams, Task, TaskRequest,
+  SharesCoverage, SharesHistoryItem, SharesHistoryParams, SharesHistoryResponse, SharesHistoryStatusItem, SharesHistoryStatusParams, SharesHistoryStatusResponse, SharesOverview, SharesOverviewParams, Task, TaskRequest,
 } from './types';
 
 type UnknownObject = Record<string, unknown>;
@@ -146,6 +146,15 @@ export function transformSharesHistoryItem(value: unknown): SharesHistoryItem {
     comparable_count: nullableCount(raw.comparable_count), total_count: nullableCount(raw.total_count), coverage_pct: nullableNumber(raw.coverage_pct), quality: quality(raw.quality),
   };
 }
+/** 功能：解码每产品历史缺口；输入：未知状态行；输出：未知不补零、不用成立日替代上市交易日的记录。 */
+export function transformSharesHistoryStatusItem(value: unknown): SharesHistoryStatusItem {
+  const raw = object(value);
+  return {
+    code: text(raw.code), name: text(raw.name), target_start: nullableText(raw.target_start), listed_on: nullableText(raw.listed_on),
+    earliest_date: nullableText(raw.earliest_date), latest_date: nullableText(raw.latest_date), record_count: nullableCount(raw.record_count),
+    missing_count: nullableCount(raw.missing_count), status: text(raw.status, 'unknown'), message: text(raw.message),
+  };
+}
 /** 功能：拼接有限查询条件；输入：查询键值；输出：查询字符串，保留合法的零偏移。 */
 function query(params: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams();
@@ -240,6 +249,13 @@ export class ApiClient {
       ...(raw.total !== undefined ? { total: nullableCount(raw.total) } : {}),
       ...(raw.calendar_complete !== undefined ? { calendar_complete: nullableBoolean(raw.calendar_complete) } : {}),
     };
+  }
+  /** 功能：读取历史补采覆盖状态；输入：可选产品代码、分组和资产类；输出：每产品实际范围及待补缺口。 */
+  async sharesHistoryStatus(params: SharesHistoryStatusParams = {}): Promise<SharesHistoryStatusResponse> {
+    const raw = object(await this.request<unknown>(`/shares/history/status${query({ ...params })}`));
+    // 缺少 items 属于未实现或无效契约，不能伪装为空目录或补采完成。
+    if (!Array.isArray(raw.items)) throw new ApiError(0, '历史补采状态接口未返回有效 items，覆盖状态待核');
+    return { items: raw.items.map(transformSharesHistoryStatusItem), mode: mode(raw.mode) };
   }
   /** 功能：分页查询完整ETF目录；输入：资产、分组、分类状态、检索词及分页；输出：目录与来源覆盖。 */
   async catalogue(params: CatalogueParams = {}): Promise<CatalogueResponse> {

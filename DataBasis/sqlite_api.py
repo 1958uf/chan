@@ -13,12 +13,13 @@ from Common.ChanException import CChanException, ErrCode
 from Common.func_util import str2float
 
 from .kbar import KBar
+from .paths import KLINE_DB_PATH, ensure_market_dirs
 from .stock_api import CStockApi
 from .sqlite_cache import _autype_to_str
 
 
-# 默认数据库文件路径
-_DEFAULT_DB_PATH = "chan.db"
+# 默认数据库文件路径（market_data/kline_db/chan.db，由 DataBasis.paths 统一定义）
+_DEFAULT_DB_PATH = KLINE_DB_PATH
 
 
 def parse_time(inp: str) -> datetime:
@@ -70,6 +71,8 @@ class SQLite_API(CStockApi):
         autype_str = _autype_to_str(self.autype)
 
         if SQLite_API._conn is None:
+            # 确保父目录存在后再建立连接
+            ensure_market_dirs()
             SQLite_API._conn = sqlite3.connect(SQLite_API.db_path)
             SQLite_API._conn.row_factory = sqlite3.Row
 
@@ -112,6 +115,7 @@ class SQLite_API(CStockApi):
         self.is_stock = True
         self.name = None
         if SQLite_API._conn is None:
+            ensure_market_dirs()
             SQLite_API._conn = sqlite3.connect(SQLite_API.db_path)
             SQLite_API._conn.row_factory = sqlite3.Row
         try:

@@ -4,7 +4,7 @@ from typing import List
 from ..Chan import CChan
 from ..ChanConfig import CChanConfig
 from Common.CEnum import AUTYPE, DATA_FIELD, DATA_SRC, KL_TYPE
-from DataAPI.BaoStockAPI import CBaoStock
+from DataBasis.baostock_api import CBaoStock
 from ..KLine.KLine_Unit import CKLine_Unit
 
 

@@ -4,12 +4,12 @@ from typing import Dict, Optional
 from Common.CEnum import DATA_FIELD, TRADE_INFO_LST, TREND_TYPE
 from Common.ChanException import CChanException, ErrCode
 from Common.CTime import CTime
-from Math.BOLL import BOLL_Metric, BollModel
-from Math.Demark import CDemarkEngine, CDemarkIndex
-from Math.KDJ import KDJ
-from Math.MACD import CMACD, CMACD_item
-from Math.RSI import RSI
-from Math.TrendModel import CTrendModel
+from technical_indicator.BOLL import BOLL_Metric, BollModel
+from technical_indicator.Demark import CDemarkEngine, CDemarkIndex
+from technical_indicator.KDJ import KDJ
+from technical_indicator.MACD import CMACD, CMACD_item
+from technical_indicator.RSI import RSI
+from technical_indicator.TrendModel import CTrendModel
 
 from .TradeInfo import CTradeInfo
 

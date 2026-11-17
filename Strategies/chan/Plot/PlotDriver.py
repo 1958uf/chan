@@ -12,7 +12,7 @@ from ..Chan import CChan
 from Common.CEnum import BI_DIR, FX_TYPE, KL_TYPE, KLINE_DIR, TREND_TYPE
 from Common.ChanException import CChanException, ErrCode
 from Common.CTime import CTime
-from Math.Demark import T_DEMARK_INDEX, CDemarkEngine
+from technical_indicator.Demark import T_DEMARK_INDEX, CDemarkEngine
 
 from .PlotMeta import CBi_meta, CChanPlotMeta, CZS_meta
 

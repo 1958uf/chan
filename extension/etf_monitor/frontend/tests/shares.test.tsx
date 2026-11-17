@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api/client';
 import type { ShareGroupSummary, ShareItem, SharesOverview } from '../src/api/types';
 import App from '../src/App';
@@ -18,6 +18,8 @@ vi.mock('../src/components/Chart', () => ({ Chart: ({ title, hasData }: { title:
 function view(node: React.ReactNode) { return render(<ToastProvider>{node}</ToastProvider>); }
 
 describe('纯份额主线', () => {
+  // 功能：隔离新增覆盖面板请求；输入：每个测试；输出：不访问真实后端的空状态。
+  beforeEach(() => { vi.spyOn(api, 'sharesHistoryStatus').mockResolvedValue({ mode: 'demo', items: [] }); });
   it('首页路由默认份额主线，支持分组编码且损坏地址安全回退', async () => {
     vi.spyOn(api, 'health').mockResolvedValue(health); const read = vi.spyOn(api, 'sharesOverview').mockResolvedValue(overview);
     window.location.hash = '/groups/%E0%A4%A'; render(<App />);
@@ -33,7 +35,9 @@ describe('纯份额主线', () => {
     expect(screen.getByText('统计日期：2026-10-28')).toBeVisible();
   });
   it('有界历史日期不使用无限窗口，异常日期返回缺失', () => {
-    expect(boundedHistoryStart('2026-10-28')).toBe('2026-05-01'); expect(boundedHistoryStart('2026-99-99')).toBeUndefined(); expect(boundedHistoryStart(undefined)).toBeUndefined();
+    expect(boundedHistoryStart('2026-10-28')).toBe('2024-01-01');
+    expect(boundedHistoryStart(undefined)).toBe('2024-01-01'); expect(boundedHistoryStart('')).toBe('2024-01-01');
+    for (const invalid of ['2026-99-99', '2025-02-29', 'bad', '2023-12-31']) expect(boundedHistoryStart(invalid)).toBeUndefined();
   });
   it('同日合计不混不同日期，不把未知字段归零', () => {
     expect(sameDayTotal([summary], '2026-10-28', 'total_shares')).toBe(120000000);
@@ -101,6 +105,20 @@ describe('纯份额主线', () => {
     view(<SharesCoverage group={{ ...summary, available_count: null, comparable_count: null, coverage_pct: null }} />);
     expect(screen.getByText(/同日可用 —\/2 · 可比 — · 可比覆盖 —/)).toBeVisible(); expect(screen.queryByText('有效')).not.toBeInTheDocument();
   });
+  it('演示分组切换较早统计日后仍可选择同年较晚日期，默认历史起点始终2024', async () => {
+    const read = vi.spyOn(api, 'shareGroup').mockImplementation(async (_group, params) => ({ group: { ...summary, trade_date: params?.as_of || '2025-03-28' }, items: [member], mode: 'demo', notice: '' }));
+    vi.spyOn(api, 'catalogue').mockResolvedValue({ items: [], total: 0, coverage: {} });
+    const history = vi.spyOn(api, 'sharesHistory').mockResolvedValue({ items: [], mode: 'demo', frequency: 'day', notice: '' });
+    view(<GroupPage group="沪深300" onDetail={vi.fn()} />);
+    await screen.findByText('沪深300ETF', { selector: 'button' });
+    const date = screen.getByLabelText(/统计日期/);
+    expect(date).toHaveAttribute('max', '2025-12-31');
+    await userEvent.clear(date); await userEvent.type(date, '2025-01-31');
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith('沪深300', { as_of: '2025-01-31', period: 'day' }));
+    expect(date).toHaveAttribute('max', '2025-12-31');
+    await userEvent.clear(date); await userEvent.type(date, '2025-03-28');
+    await waitFor(() => expect(history).toHaveBeenLastCalledWith({ code: '510300', start: '2024-01-01', end: '2025-03-28', frequency: 'day' }));
+  });
   it('分组包含缺失成员与分类候选，多线仅请求shares history', async () => {
     vi.spyOn(api, 'shareGroup').mockResolvedValue({ group: summary, items: [member, missing], mode: 'demo', notice: '全产品成员测试' });
     vi.spyOn(api, 'catalogue').mockResolvedValue({ items: [{ code: '510320', name: '候选产品', exchange: 'sh', group: '沪深300', tags: [], enabled: true, asset_class: '宽基', classification_status: 'candidate', classification_evidence: '仅名称规则' }], total: 1, coverage: {} });
@@ -108,8 +126,8 @@ describe('纯份额主线', () => {
     view(<GroupPage group="沪深300" onDetail={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: '沪深300 · 全产品份额' })).toBeVisible(); expect(await screen.findByText('候选产品')).toBeVisible(); expect(screen.getByText('仅名称规则')).toBeVisible();
     expect(screen.getAllByText('缺失产品').length).toBeGreaterThan(0);
-    await waitFor(() => expect(history).toHaveBeenCalledWith({ code: '510300', frequency: 'day', start: '2026-05-01', end: '2026-10-28' }));
+    await waitFor(() => expect(history).toHaveBeenCalledWith({ code: '510300', frequency: 'day', start: '2024-01-01', end: '2025-12-31' }));
     await userEvent.selectOptions(screen.getByLabelText('比较周期'), 'month');
-    await waitFor(() => expect(history).toHaveBeenCalledWith({ code: '510300', frequency: 'month', start: '2026-05-01', end: '2026-10-28' }));
+    await waitFor(() => expect(history).toHaveBeenCalledWith({ code: '510300', frequency: 'month', start: '2024-01-01', end: '2025-12-31' }));
   });
 });

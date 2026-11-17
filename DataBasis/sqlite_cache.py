@@ -13,7 +13,8 @@ SQLite 缓存管理模块
     - 依赖 baostock 拉取最新数据，保留断线重连与空行跳过逻辑
 
 使用示例：
-    cache = ChanSqliteCache("chan.db")
+    from DataBasis.paths import KLINE_DB_PATH
+    cache = ChanSqliteCache(KLINE_DB_PATH)
     if cache.needs_update("sh.600519"):
         cache.update("sh.600519", begin_time="2024-01-01")
 
@@ -28,9 +29,12 @@ import baostock as bs
 
 from Common.CEnum import AUTYPE
 
+from .paths import KLINE_DB_PATH, ensure_market_dirs
 
-# 默认数据库文件路径（项目根目录下 chan.db，已被 .gitignore 的 *.db 忽略）
-_DEFAULT_DB_PATH = "chan.db"
+
+# 默认数据库文件路径（market_data/kline_db/chan.db，由 DataBasis.paths 统一定义；
+# 已被 .gitignore 的 *.db 忽略）
+_DEFAULT_DB_PATH = KLINE_DB_PATH
 
 # BaoStock 复权标志映射：autype -> adjustflag
 _AUTYPE_FLAG = {AUTYPE.QFQ: "2", AUTYPE.HFQ: "1", AUTYPE.NONE: "3"}
@@ -75,11 +79,12 @@ class ChanSqliteCache:
 
     def __init__(self, db_path: str = _DEFAULT_DB_PATH):
         """初始化缓存管理器并确保表结构存在。
-        输入：db_path - SQLite 数据库文件路径，默认 'chan.db'
+        输入：db_path - SQLite 数据库文件路径，默认 market_data/kline_db/chan.db
         输出：无（创建连接与表结构）
         """
         self.db_path = db_path
-        # 允许父目录存在性由调用方保证；连接时自动创建库文件
+        # 确保父目录存在（market_data/kline_db 首次使用时自动创建），再建立连接
+        ensure_market_dirs()
         self._conn = sqlite3.connect(self.db_path)
         # 让查询结果可用列名访问
         self._conn.row_factory = sqlite3.Row
