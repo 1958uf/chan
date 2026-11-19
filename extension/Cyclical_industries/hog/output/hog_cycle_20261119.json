@@ -1,0 +1,438 @@
+{
+  "pack_type": "hog_cycle",
+  "generated_at": "2026-11-19",
+  "allow_stale_sow": false,
+  "snapshot": {
+    "sow_inventory": {
+      "name": "能繁母猪存栏（万头）",
+      "latest": 3602.0,
+      "date": "2026-09-30",
+      "points": 25,
+      "first_date": "2009-12-31"
+    },
+    "pig_corn_ratio": {
+      "name": "猪粮比价",
+      "latest": 4.04,
+      "date": "2026-11-19",
+      "points": 328,
+      "first_date": "2020-01-08"
+    },
+    "pig_price": {
+      "name": "外三元生猪均价（元/kg）",
+      "latest": 9.35,
+      "date": "2026-11-19",
+      "points": 367,
+      "first_date": "2025-11-18"
+    },
+    "pig_price_soozhu": {
+      "name": "出栏均价·搜猪网（元/kg）",
+      "latest": 9.13,
+      "date": "2026-11-19",
+      "points": 200,
+      "first_date": "2026-05-04"
+    },
+    "piglet_price": {
+      "name": "仔猪价格（元/kg）",
+      "latest": 21.75,
+      "date": "2026-08-20",
+      "points": 392,
+      "first_date": "2019-01-30"
+    },
+    "piglet_price_moa": {
+      "name": "仔猪价格·官方集贸周度（元/kg）",
+      "latest": 17.4,
+      "date": "2026-11-05",
+      "points": 18,
+      "first_date": "2026-07-09"
+    },
+    "gilt_price": {
+      "name": "二元母猪价格（元/kg）",
+      "latest": 26.77,
+      "date": "2026-06-30",
+      "points": 151,
+      "first_date": "2018-11-04"
+    },
+    "corn_price": {
+      "name": "玉米价格（元/吨）",
+      "latest": 2315.0,
+      "date": "2026-11-19",
+      "points": 367,
+      "first_date": "2025-11-18"
+    },
+    "soybean_meal_price": {
+      "name": "豆粕价格（元/吨）",
+      "latest": 3037.0,
+      "date": "2026-11-19",
+      "points": 367,
+      "first_date": "2025-11-18"
+    },
+    "fattening_feed_price": {
+      "name": "育肥猪合料（元/kg）",
+      "latest": 2.87,
+      "date": "2026-11-19",
+      "points": 15,
+      "first_date": "2026-11-05"
+    },
+    "hog_index": {
+      "name": "生猪市场价格指数（点）",
+      "latest": 59.42,
+      "date": "2026-11-16",
+      "points": 591,
+      "first_date": "2015-01-05"
+    },
+    "pig_inventory": {
+      "name": "生猪存栏（万头）",
+      "latest": 43680.0,
+      "date": "2025-09-30",
+      "points": 19,
+      "first_date": "2009-12-31"
+    },
+    "pig_slaughter": {
+      "name": "生猪出栏（万头）",
+      "latest": 16373.0,
+      "date": "2025-09-30",
+      "points": 19,
+      "first_date": "2009-12-31"
+    },
+    "pork_output": {
+      "name": "猪肉产量（万吨）",
+      "latest": 1348.0,
+      "date": "2025-09-30",
+      "points": 19,
+      "first_date": "2009-12-31"
+    },
+    "pig_price_moa": {
+      "name": "生猪价格·官方集贸周度（元/kg）",
+      "latest": 10.11,
+      "date": "2026-11-05",
+      "points": 18,
+      "first_date": "2026-07-09"
+    },
+    "pork_price_moa": {
+      "name": "猪肉价格·官方集贸周度（元/kg）",
+      "latest": 20.11,
+      "date": "2026-11-05",
+      "points": 18,
+      "first_date": "2026-07-09"
+    },
+    "corn_price_moa": {
+      "name": "玉米价格·官方集贸周度（元/kg）",
+      "latest": 2.4,
+      "date": "2026-11-05",
+      "points": 18,
+      "first_date": "2026-07-09"
+    },
+    "soybean_meal_price_moa": {
+      "name": "豆粕价格·官方集贸周度（元/kg）",
+      "latest": 3.39,
+      "date": "2026-11-05",
+      "points": 18,
+      "first_date": "2026-07-09"
+    },
+    "fattening_feed_price_moa": {
+      "name": "育肥猪配合饲料·官方周度（元/kg）",
+      "latest": 3.35,
+      "date": "2026-11-05",
+      "points": 18,
+      "first_date": "2026-07-09"
+    }
+  },
+  "signals": {
+    "sow": {
+      "latest": {
+        "date": "2026-09-30",
+        "value": 3602.0
+      },
+      "mom_tail": {
+        "down": 4,
+        "up": 0
+      },
+      "qom_tail": {
+        "down": 2,
+        "up": 0
+      },
+      "trend": "去化中（季度确认）",
+      "vs_baseline_pct": -3.9,
+      "baseline": 3750.0,
+      "monthly_points": 5,
+      "anomalies": [],
+      "freshness": {
+        "ok": true,
+        "age_days": 50,
+        "level": "fresh",
+        "note": "数据日期 2026-09-30，距今 50 天（允许 75 天）"
+      },
+      "waived": false,
+      "yoy_pct": null
+    },
+    "ratio": {
+      "latest": {
+        "date": "2026-11-19",
+        "value": 4.04
+      },
+      "zone": "过度下跌一级预警(<5:1)",
+      "weeks_below_warning": 66,
+      "trend": "未回升",
+      "freshness": {
+        "ok": true,
+        "age_days": 0,
+        "level": "fresh",
+        "note": "数据日期 2026-11-19，距今 0 天（允许 21 天）"
+      },
+      "derived_note": "官方猪粮比序列截至 2026-08-19，其后 14 个交易日为派生值（生猪价/玉米价现货口径，与发改委批发价口径存在小幅偏差）"
+    },
+    "pig_price": {
+      "latest": {
+        "date": "2026-11-19",
+        "value": 9.35
+      },
+      "trend": "下行",
+      "cross_check": {
+        "ok": true,
+        "dev_pct": 2.4,
+        "note": "双源偏差 2.4%（通过）"
+      },
+      "freshness": {
+        "ok": true,
+        "age_days": 0,
+        "level": "fresh",
+        "note": "数据日期 2026-11-19，距今 0 天（允许 14 天）"
+      }
+    },
+    "piglet_price": {
+      "latest": {
+        "date": "2026-11-05",
+        "value": 17.4
+      },
+      "trend": "下行",
+      "source_freq": "周度(官方集贸)",
+      "source_value": 17.4,
+      "freshness": {
+        "ok": true,
+        "age_days": 14,
+        "level": "fresh",
+        "note": "数据日期 2026-11-05，距今 14 天（允许 21 天）"
+      }
+    },
+    "gilt_price": {
+      "latest": {
+        "date": "2026-06-30",
+        "value": 26.77
+      },
+      "trend": "下行",
+      "freshness": {
+        "ok": false,
+        "age_days": 142,
+        "level": "expired",
+        "note": "数据日期 2026-06-30，距今 142 天（允许 14 天）"
+      }
+    },
+    "pig_slaughter": {
+      "latest": {
+        "date": "2025-09-30",
+        "value": 16373.0
+      },
+      "yoy_pct": null,
+      "freshness": {
+        "ok": false,
+        "age_days": 415,
+        "level": "expired",
+        "note": "数据日期 2025-09-30，距今 415 天（允许 130 天）"
+      }
+    }
+  },
+  "stage": {
+    "name": "萧条/亏损磨底期",
+    "confidence": "高",
+    "duration_norm": "12-18个月",
+    "detail": {
+      "萧条/亏损磨底期": {
+        "required": [
+          {
+            "met": true,
+            "evidence": "行业亏损：猪粮比 4.04（过度下跌一级预警(<5:1)，2026-11-19）"
+          },
+          {
+            "met": true,
+            "evidence": "能繁去化中（低于正常保有量 -3.9%）"
+          }
+        ],
+        "support": [
+          {
+            "met": true,
+            "evidence": "猪粮比 4.04 < 5（一级预警线）"
+          },
+          {
+            "met": true,
+            "evidence": "仔猪价格趋势=下行（补栏意愿观察）"
+          },
+          {
+            "met": true,
+            "evidence": "猪粮比低于盈亏平衡已持续 66 周"
+          }
+        ],
+        "all_required": true,
+        "support_met": 3
+      },
+      "复苏/产能出清期": {
+        "required": [
+          {
+            "met": true,
+            "evidence": "能繁连续 2 个季度环比下降（月度源断供，以官方季度数据确认去化）"
+          },
+          {
+            "met": false,
+            "evidence": "猪价趋势=下行"
+          }
+        ],
+        "support": [
+          {
+            "met": false,
+            "evidence": "猪粮比 4.04（未回升）"
+          },
+          {
+            "met": false,
+            "evidence": "仔猪价格趋势=下行（补栏意愿观察）"
+          },
+          {
+            "met": false,
+            "evidence": "猪粮比 4 周均值回升"
+          }
+        ],
+        "all_required": false,
+        "support_met": 0
+      },
+      "繁荣/景气上行期": {
+        "required": [
+          {
+            "met": false,
+            "evidence": "猪粮比 4.04 未达盈利区"
+          },
+          {
+            "met": false,
+            "evidence": "猪价趋势=下行"
+          }
+        ],
+        "support": [
+          {
+            "met": false,
+            "evidence": "能繁趋势=去化中（季度确认）"
+          },
+          {
+            "met": false,
+            "evidence": "仔猪价格趋势=下行（补栏意愿观察）"
+          },
+          {
+            "met": false,
+            "evidence": "猪粮比 4.04（顶部预警/高位回落观察）"
+          }
+        ],
+        "all_required": false,
+        "support_met": 0
+      },
+      "衰退/见顶回落期": {
+        "required": [
+          {
+            "met": false,
+            "evidence": "产能未达充分状态"
+          },
+          {
+            "met": true,
+            "evidence": "猪价 20 日均线下穿 60 日均线（2026-11-19）"
+          }
+        ],
+        "support": [
+          {
+            "met": false,
+            "evidence": "猪粮比 4.04（顶部预警/高位回落观察）"
+          },
+          {
+            "met": true,
+            "evidence": "仔猪价格趋势=下行（补栏意愿观察）"
+          }
+        ],
+        "all_required": false,
+        "support_met": 1
+      }
+    },
+    "counter_evidence": [
+      "[复苏/产能出清期] 必要条件成立：能繁连续 2 个季度环比下降（月度源断供，以官方季度数据确认去化）",
+      "[衰退/见顶回落期] 必要条件成立：猪价 20 日均线下穿 60 日均线（2026-11-19）"
+    ],
+    "invalidation": [
+      "猪粮比回升站上 6 并持续 4 周以上",
+      "能繁由去化转为补栏"
+    ],
+    "waived_note": "",
+    "note": ""
+  },
+  "leading_interpretation": "能繁母猪连续 2 个季度环比下降（最新 2026-09-30，3602.0 万头，为正常保有量的 96.1%）——按 10 个月传导期推算，对应 2026-09 之后约 10 个月的生猪供给趋于收缩；注意月度数据发布滞后约 1.5 个月，实际操作中的有效领先约 8.5 个月。本解释仅描述产能-供给传导逻辑，不构成价格点位预测",
+  "structural_notes": [
+    {
+      "topic": "数据滞后",
+      "content": "能繁母猪月度数据发布滞后约 1.5 个月，10 个月领先期从数据月份起算，实际操作中的有效领先仅约 8.5~9 个月——左侧布局时差必须计入"
+    },
+    {
+      "topic": "规模化修正",
+      "content": "手册规律形成于散户主导时代（规模化率<50%）；当前规模化率超 65%，能繁去化节奏变浅变慢（上轮 2021-2024 周期去化仅约 9% 即反转，但价格弹性显著弱于历史），散户时代'深度去化见大底'的经验需打折使用，去化深度阈值应持续用新周期数据校验"
+    },
+    {
+      "topic": "政策平滑",
+      "content": "收储/抛储改变价格节奏但不改变产能-价格传导方向；预警线附近价格波动被政策压缩，左侧信号的兑现时间可能被拉长"
+    },
+    {
+      "topic": "外生冲击",
+      "content": "非洲猪瘟等疫病会打断传导（扑杀导致被动去化，能繁数据短期失真），出现疫病事件时应下调全部周期判定的置信度"
+    },
+    {
+      "topic": "利润代理",
+      "content": "单头养殖利润无免费权威接口（涌益/博亚和讯为付费数据），本规则以猪粮比作为官方利润代理指标，禁止推算或编造具体利润数字"
+    },
+    {
+      "topic": "保有量口径",
+      "content": "能繁母猪正常保有量由农业农村部动态调整（4100 → 3900（2024）→ 3750（2026）），vs_baseline 的计算以最新口径 3750 为准；引用历史分位时应注意基线变更的影响"
+    },
+    {
+      "topic": "盈亏平衡口径",
+      "content": "6:1 为预案过度下跌三级预警线，历史上常被视作盈亏平衡参考，但预案原文明确'对相关预警指标，综合考虑生猪养殖成本变化和盈亏平衡点进行动态调整'——近年饲料与完全成本上行后，市场普遍以约 7:1 为盈亏平衡参考（分析师口径，非官方定值）；成本高企年份 5~6:1 区间也可能已属深度亏损，判定亏损程度时应结合成本侧数据"
+    }
+  ],
+  "thresholds": {
+    "ratio_level1": 5.0,
+    "ratio_level1_weeks": 3,
+    "ratio_warning_down": 6.0,
+    "ratio_warning_up": 9.0,
+    "ratio_level1_up": 12.0,
+    "sow_baseline": 3750.0,
+    "sow_down_confirm": 3,
+    "sow_up_confirm": 3,
+    "lead_months": 10,
+    "release_lag_months": 1.5,
+    "fresh_sow": 75,
+    "fresh_ratio": 21,
+    "fresh_daily": 14,
+    "fresh_quarter": 130,
+    "sow_jump_pct": 5.0
+  },
+  "last_fetch": {
+    "sow_inventory": "2026-11-19 18:36:12",
+    "pig_corn_ratio": "2026-11-19 17:06:40",
+    "pig_price": "2026-11-19 17:06:40",
+    "pig_price_soozhu": "2026-11-19 17:06:40",
+    "piglet_price": "2026-11-19 17:06:40",
+    "piglet_price_moa": "2026-11-19 18:36:12",
+    "gilt_price": "2026-11-19 17:06:40",
+    "corn_price": "2026-11-19 17:06:40",
+    "soybean_meal_price": "2026-11-19 17:06:40",
+    "fattening_feed_price": "2026-11-19 17:06:40",
+    "hog_index": "2026-11-19 17:06:40",
+    "pig_inventory": "2026-11-19 17:06:40",
+    "pig_slaughter": "2026-11-19 17:06:40",
+    "pork_output": "2026-11-19 17:06:40",
+    "pig_price_moa": "2026-11-19 18:36:12",
+    "pork_price_moa": "2026-11-19 18:36:12",
+    "corn_price_moa": "2026-11-19 18:36:12",
+    "soybean_meal_price_moa": "2026-11-19 18:36:12",
+    "fattening_feed_price_moa": "2026-11-19 18:36:12"
+  }
+}

@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chan 投研工作台 · UI 原型（演示）</title>
+<script src="lib/echarts.min.js"></script>
+<style>
+/* ============================================================
+   设计令牌（暗色，仅此一种模式）
+   调色板已通过 validate_palette.js 校验：
+   分类色按固定槽位顺序使用；红涨绿跌为 A 股领域约定的极性色
+   ============================================================ */
+:root{
+  --page:#0d0d0d;             /* 页面底色 */
+  --surface:#1a1a19;          /* 卡片表面 */
+  --ink:#ffffff;              /* 主文字 */
+  --ink-2:#c3c2b7;            /* 次级文字 */
+  --muted:#898781;            /* 弱文字（轴/标签） */
+  --grid:#2c2c2a;             /* 网格线 */
+  --baseline:#383835;         /* 基线/轴线 */
+  --border:rgba(255,255,255,.10);
+  --s1:#3987e5;               /* 分类槽位1 蓝 */
+  --s2:#199e70;               /* 槽位2 青绿 */
+  --s3:#c98500;               /* 槽位3 黄 */
+  --s4:#008300;               /* 槽位4 绿 */
+  --s5:#9085e9;               /* 槽位5 紫 */
+  --up:#e66767;               /* A股约定：红涨 */
+  --down:#199e70;             /* A股约定：绿跌 */
+  --good:#0ca30c; --warning:#fab219; --serious:#ec835a; --critical:#d03b3b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--page);color:var(--ink);
+  font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  font-size:13px;line-height:1.55}
+.wrap{max-width:1480px;margin:0 auto;padding:0 18px}
+
+/* ---------- 顶栏 ---------- */
+header{padding:18px 0 12px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.brand h1{font-size:20px;font-weight:700;letter-spacing:.5px}
+.brand .sub{color:var(--muted);font-size:12px}
+.header-right{display:flex;gap:8px;flex-wrap:wrap}
+.pill{border:1px solid var(--border);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--ink-2);background:var(--surface)}
+.pill-demo{color:var(--warning);border-color:rgba(250,178,25,.4);font-weight:600}
+
+/* ---------- 页签导航 ---------- */
+nav{position:sticky;top:0;z-index:50;background:rgba(13,13,13,.94);backdrop-filter:blur(6px);
+  border-bottom:1px solid var(--border);margin-bottom:16px}
+nav .wrap{display:flex;gap:4px;overflow-x:auto}
+nav button{background:none;border:none;color:var(--ink-2);font-size:13.5px;font-family:inherit;
+  padding:11px 16px;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+nav button:hover{color:var(--ink)}
+nav button.active{color:var(--ink);border-bottom-color:var(--s1);font-weight:600}
+
+/* ---------- 布局 ---------- */
+.tab{display:none;padding:6px 0 24px}
+.tab.active{display:block}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px;margin-bottom:14px}
+.col-3{grid-column:span 3}.col-4{grid-column:span 4}.col-5{grid-column:span 5}
+.col-6{grid-column:span 6}.col-7{grid-column:span 7}.col-8{grid-column:span 8}.col-12{grid-column:span 12}
+@media(max-width:1080px){.col-3,.col-4,.col-5{grid-column:span 6}.col-6,.col-7,.col-8{grid-column:span 12}}
+@media(max-width:720px){.col-3,.col-4,.col-5,.col-6{grid-column:span 12}}
+
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px;min-width:0}
+.card h3{font-size:14px;font-weight:600;margin-bottom:2px}
+.card .card-sub{color:var(--muted);font-size:12px;margin-bottom:12px}
+.chart{width:100%}
+.note{color:var(--muted);font-size:12px;margin-top:10px}
+
+/* ---------- KPI 指标卡 ---------- */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin-bottom:14px}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:13px 15px}
+.tile-label{color:var(--ink-2);font-size:12px}
+.tile-value{font-size:22px;font-weight:650;margin:2px 0}
+.tile-delta{font-size:12px;font-weight:600}
+.up{color:var(--up)} .down{color:var(--down)}
+.tile-spark{height:34px;margin-top:6px}
+
+/* ---------- 徽章 / 状态 ---------- */
+.badge{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
+.badge::before{content:"●";font-size:9px}
+.badge.good{color:var(--good);background:rgba(12,163,12,.12)}
+.badge.warn{color:var(--warning);background:rgba(250,178,25,.12)}
+.badge.serious{color:var(--serious);background:rgba(236,131,90,.12)}
+.badge.crit{color:var(--critical);background:rgba(208,59,59,.14)}
+.badge.neutral{color:var(--ink-2);background:rgba(255,255,255,.07)}
+
+/* ---------- 量表（meter） ---------- */
+.meter-block{margin:14px 0 4px}
+.meter-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px}
+.meter-name{color:var(--ink-2);font-size:12.5px}
+.meter-val{font-size:15px;font-weight:650}
+.meter{position:relative;height:8px;border-radius:4px;
+  background:linear-gradient(90deg,#0d366b 0%,#104281 25%,#1c5cab 50%,#3987e5 78%,#6da7ec 100%)}
+.meter-marker{position:absolute;top:-5px;width:2.5px;height:18px;background:#fff;border-radius:2px;
+  transform:translateX(-50%);box-shadow:0 0 0 2px rgba(13,13,13,.55)}
+.meter-zones{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-top:8px}
+
+/* BR7 价值区间量表：底=价格标尺，高亮=内在价值区间，白线=现价 */
+.range-meter{position:relative;height:14px;border-radius:7px;background:var(--grid);margin:10px 0 4px}
+.range-meter .zone{position:absolute;top:0;height:100%;border-radius:7px;
+  background:rgba(12,163,12,.30);border:1px solid rgba(12,163,12,.55)}
+.range-meter .price{position:absolute;top:-6px;width:2.5px;height:26px;background:#fff;transform:translateX(-50%);
+  box-shadow:0 0 0 2px rgba(13,13,13,.55)}
+.range-legend{display:flex;justify-content:space-between;color:var(--muted);font-size:11.5px}
+
+/* ---------- 表格 ---------- */
+table{width:100%;border-collapse:collapse}
+th{color:var(--muted);font-weight:500;font-size:12px;text-align:right;padding:7px 10px;border-bottom:1px solid var(--baseline)}
+th:first-child,td:first-child{text-align:left}
+td{padding:7px 10px;text-align:right;border-bottom:1px solid var(--grid);color:var(--ink-2);
+  font-variant-numeric:tabular-nums}
+tr:hover td{background:rgba(255,255,255,.03)}
+td.k{color:var(--ink)}
+
+/* ---------- 总览导航卡 ---------- */
+.doorrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.door{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;
+  cursor:pointer;transition:border-color .15s}
+.door:hover{border-color:var(--s1)}
+.door .d-title{display:flex;justify-content:space-between;align-items:center;font-weight:600;margin-bottom:6px}
+.door .d-desc{color:var(--muted);font-size:12px;min-height:36px}
+.door .d-go{color:var(--s1);font-size:12px;margin-top:8px}
+
+/* ---------- 研判卡 ---------- */
+.verdict-hero{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.hero-num{font-size:48px;font-weight:700;line-height:1.1}
+.hero-cap{color:var(--muted);font-size:12.5px}
+.reasons{list-style:none;margin-top:14px}
+.reasons li{padding:7px 0 7px 20px;position:relative;color:var(--ink-2);border-bottom:1px solid var(--grid);font-size:12.5px}
+.reasons li::before{content:"▸";position:absolute;left:2px;color:var(--s1)}
+
+/* ---------- 筛选行 ---------- */
+.filters{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;
+  background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:11px 14px}
+.filters label{color:var(--muted);font-size:12px}
+select{background:var(--page);color:var(--ink);border:1px solid var(--border);border-radius:6px;
+  padding:5px 10px;font-family:inherit;font-size:12.5px;cursor:pointer}
+.chk{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);font-size:12.5px;cursor:pointer;user-select:none}
+.chk input{accent-color:var(--s1);width:14px;height:14px;cursor:pointer}
+button.act{background:var(--s1);border:none;color:#fff;border-radius:6px;padding:6px 16px;
+  font-family:inherit;font-size:12.5px;cursor:pointer}
+button.act:hover{background:#5598e7}
+
+/* ---------- 底部 ---------- */
+footer{border-top:1px solid var(--border);margin-top:8px;padding:16px 0 28px;color:var(--muted);font-size:12px}
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:var(--surface);
+  border:1px solid var(--border);border-radius:8px;padding:9px 18px;font-size:12.5px;color:var(--ink-2);
+  opacity:0;pointer-events:none;transition:opacity .25s;z-index:99}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>Chan 投研工作台</h1>
+      <div class="sub">五维联动 · 周期与价值研判平台（UI 原型）</div>
+    </div>
+    <div class="header-right">
+      <span class="pill pill-demo">⚠ 演示数据 · 非真实行情</span>
+      <span class="pill">2026-11-18 收盘</span>
+      <span class="pill">市场状态：<b style="color:var(--good)">震荡偏多</b></span>
+    </div>
+  </header>
+</div>
+
+<nav>
+  <div class="wrap">
+    <button data-tab="overview" class="active">总览</button>
+    <button data-tab="global">① 全球市场</button>
+    <button data-tab="ashare">② A股市场</button>
+    <button data-tab="industry">③ 行业周期</button>
+    <button data-tab="stock">④ 个股价值</button>
+    <button data-tab="tech">⑤ 技术分析</button>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- ================= 总览 ================= -->
+<section id="tab-overview" class="tab active">
+  <div class="grid">
+    <div class="card col-8">
+      <h3>今日综合研判</h3>
+      <div class="card-sub">五维信号加权 · 每日收盘后更新（演示结论）</div>
+      <div class="verdict-hero">
+        <div><div class="hero-num">55<span style="font-size:22px">%</span></div>
+          <div class="hero-cap">建议权益仓位中枢（区间 45–65%）</div></div>
+        <span class="badge good">结论：中性偏多</span>
+        <span class="badge neutral">风格：均衡偏成长</span>
+      </div>
+      <div class="meter-block">
+        <div class="meter"><div class="meter-marker" style="left:55%"></div></div>
+        <div class="meter-zones"><span>0 空仓</span><span>50 中性</span><span>100 满仓</span></div>
+      </div>
+      <ul class="reasons">
+        <li><b style="color:var(--ink)">全球：</b>美债利率高位回落、美元走弱，外围流动性边际改善，风险偏好回暖（恐贪指数 68）。</li>
+        <li><b style="color:var(--ink)">A股：</b>成交连续 12 日破 1.7 万亿，市场广度健康，两融稳步上行，但指数接近前期套牢区。</li>
+        <li><b style="color:var(--ink)">行业：</b>科技成长处于周期复苏段，上游资源见顶回落，结构上"弃上游、拥成长"。</li>
+        <li><b style="color:var(--ink)">操作：</b>维持仓位中枢，优先在三维评估 Go 标的中等待缠论二类买点，不追高。</li>
+      </ul>
+    </div>
+    <div class="card col-4">
+      <h3>五维健康度</h3>
+      <div class="card-sub">各维度 0–100 评分（演示）</div>
+      <div id="ch-radar5" class="chart" style="height:252px"></div>
+      <div class="note">评分由各维度页的底层指标汇总而来，正式版点击顶点可下钻。</div>
+    </div>
+  </div>
+
+  <div class="doorrow">
+    <div class="door" onclick="switchTab('global')">
+      <div class="d-title">① 全球市场 <span class="badge good">顺风</span></div>
+      <div class="d-desc">美股、欧日、港股、美债利率、美元、大宗商品与全球风险偏好</div>
+      <div class="d-go">进入 →</div>
+    </div>
+    <div class="door" onclick="switchTab('ashare')">
+      <div class="d-title">② A股市场 <span class="badge neutral">中性</span></div>
+      <div class="d-desc">指数与成交、市场广度、北向资金、两融、风格轮动与情绪指标</div>
+      <div class="d-go">进入 →</div>
+    </div>
+    <div class="door" onclick="switchTab('industry')">
+      <div class="d-title">③ 行业周期 <span class="badge warn">分化</span></div>
+      <div class="d-desc">申万行业涨跌、七大周期链位置、美林时钟、行业资金流向</div>
+      <div class="d-go">进入 →</div>
+    </div>
+    <div class="door" onclick="switchTab('stock')">
+      <div class="d-title">④ 个股价值 <span class="badge good">可选</span></div>
+      <div class="d-desc">三维评估（赛道×质地×价格）、估值分位、杜邦拆解、BR7 深评</div>
+      <div class="d-go">进入 →</div>
+    </div>
+    <div class="door" onclick="switchTab('tech')">
+      <div class="d-title">⑤ 技术分析 <span class="badge neutral">等待</span></div>
+      <div class="d-desc">缠论 K 线：笔·中枢·买卖点标注，MACD/RSI/KDJ/BOLL 指标</div>
+      <div class="d-go">进入 →</div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 全球市场 ================= -->
+<section id="tab-global" class="tab">
+  <div class="tiles">
+    <div class="tile"><div class="tile-label">标普 500</div><div class="tile-value">6,012.45</div>
+      <div class="tile-delta up">▲ +0.42%</div><div class="tile-spark" id="sp-spx"></div></div>
+    <div class="tile"><div class="tile-label">纳斯达克</div><div class="tile-value">19,852.10</div>
+      <div class="tile-delta up">▲ +0.85%</div><div class="tile-spark" id="sp-ndx"></div></div>
+    <div class="tile"><div class="tile-label">道琼斯</div><div class="tile-value">44,210.30</div>
+      <div class="tile-delta up">▲ +0.15%</div><div class="tile-spark" id="sp-dji"></div></div>
+    <div class="tile"><div class="tile-label">日经 225</div><div class="tile-value">39,480.60</div>
+      <div class="tile-delta down">▼ −0.32%</div><div class="tile-spark" id="sp-n225"></div></div>
+    <div class="tile"><div class="tile-label">德国 DAX</div><div class="tile-value">20,120.80</div>
+      <div class="tile-delta up">▲ +0.28%</div><div class="tile-spark" id="sp-dax"></div></div>
+    <div class="tile"><div class="tile-label">恒生指数</div><div class="tile-value">19,850.40</div>
+      <div class="tile-delta down">▼ −0.65%</div><div class="tile-spark" id="sp-hsi"></div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-8">
+      <h3>全球主要股指走势（近一年，归一化 = 100）</h3>
+      <div class="card-sub">观察全球风险偏好与相对强弱；同一坐标轴，可跨市场比较</div>
+      <div id="ch-global" class="chart" style="height:330px"></div>
+    </div>
+    <div class="card col-4">
+      <h3>恐慌与贪婪指数</h3>
+      <div class="card-sub">全球风险偏好温度计（演示值 68）</div>
+      <div class="meter-block" style="margin-top:30px">
+        <div class="meter-head"><span class="meter-name">当前读数</span>
+          <span class="meter-val" style="color:var(--up)">68 · 贪婪</span></div>
+        <div class="meter"><div class="meter-marker" style="left:68%"></div></div>
+        <div class="meter-zones"><span>0 极度恐慌</span><span>50 中性</span><span>100 极度贪婪</span></div>
+      </div>
+      <ul class="reasons" style="margin-top:26px">
+        <li>股票动量、看跌/看涨期权比等分量边际转暖</li>
+        <li>高读数阶段注意外围回撤对 A 股情绪的传导</li>
+      </ul>
+      <div class="note">正式版提供分量拆解与历史分位。</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-3"><h3>美债 10Y 收益率</h3>
+      <div class="card-sub">4.35% <span class="tile-delta down">▼ −3bp</span></div>
+      <div id="g-us10y" class="chart" style="height:120px"></div></div>
+    <div class="card col-3"><h3>美元指数 DXY</h3>
+      <div class="card-sub">106.20 <span class="tile-delta down">▼ −0.21%</span></div>
+      <div id="g-dxy" class="chart" style="height:120px"></div></div>
+    <div class="card col-3"><h3>COMEX 黄金</h3>
+      <div class="card-sub">2,650.0 <span class="tile-delta up">▲ +0.55%</span></div>
+      <div id="g-gold" class="chart" style="height:120px"></div></div>
+    <div class="card col-3"><h3>WTI 原油</h3>
+      <div class="card-sub">69.80 <span class="tile-delta down">▼ −1.10%</span></div>
+      <div id="g-oil" class="chart" style="height:120px"></div></div>
+  </div>
+</section>
+
+<!-- ================= A股市场 ================= -->
+<section id="tab-ashare" class="tab">
+  <div class="tiles">
+    <div class="tile"><div class="tile-label">上证指数</div><div class="tile-value">3,412.07</div>
+      <div class="tile-delta up">▲ +0.54%</div><div class="tile-spark" id="sp-sh"></div></div>
+    <div class="tile"><div class="tile-label">深证成指</div><div class="tile-value">11,230.50</div>
+      <div class="tile-delta up">▲ +0.31%</div><div class="tile-spark" id="sp-sz"></div></div>
+    <div class="tile"><div class="tile-label">创业板指</div><div class="tile-value">2,285.30</div>
+      <div class="tile-delta down">▼ −0.22%</div><div class="tile-spark" id="sp-cyb"></div></div>
+    <div class="tile"><div class="tile-label">科创 50</div><div class="tile-value">1,020.60</div>
+      <div class="tile-delta up">▲ +1.05%</div><div class="tile-spark" id="sp-kc50"></div></div>
+    <div class="tile"><div class="tile-label">两市成交额</div><div class="tile-value">1.85 万亿</div>
+      <div class="tile-delta up">▲ +12.4%</div><div class="tile-spark" id="sp-amt"></div></div>
+    <div class="tile"><div class="tile-label">涨跌家数</div><div class="tile-value">2865 : 2130</div>
+      <div class="tile-delta up">▲ 涨多跌少</div><div class="tile-spark" id="sp-breadth"></div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-8">
+      <h3>A股主要指数走势（近一年，归一化 = 100）</h3>
+      <div class="card-sub">判断指数间相对强弱与市场主线</div>
+      <div id="ch-ashare-idx" class="chart" style="height:330px"></div>
+    </div>
+    <div class="card col-4">
+      <h3>风格轮动：大盘 / 小盘</h3>
+      <div class="card-sub">沪深300 收盘价 ÷ 中证2000 收盘价（比值上行 = 大盘占优）</div>
+      <div id="ch-style" class="chart" style="height:250px"></div>
+      <div class="note">当前比值处于一年低位回升段，小盘风格占优但边际收敛。</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-6">
+      <h3>市场广度（近 30 个交易日）</h3>
+      <div class="card-sub">每日上涨 / 下跌家数；广度先于指数见顶或见底</div>
+      <div id="ch-breadth" class="chart" style="height:280px"></div>
+    </div>
+    <div class="card col-6">
+      <h3>北向资金净流入（近 30 个交易日，亿元）</h3>
+      <div class="card-sub">演示数据；正式版接入实时口径</div>
+      <div id="ch-north" class="chart" style="height:280px"></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-6">
+      <h3>两融余额（亿元）</h3>
+      <div class="card-sub">杠杆资金风险偏好，连续 8 周上行</div>
+      <div id="ch-margin" class="chart" style="height:230px"></div>
+    </div>
+    <div class="card col-6">
+      <h3>情绪指标速览</h3>
+      <div class="card-sub">短线情绪温度（演示值）</div>
+      <table>
+        <thead><tr><th>指标</th><th>数值</th><th>环比</th><th>解读</th></tr></thead>
+        <tbody>
+          <tr><td class="k">涨停家数</td><td>68</td><td class="up">+12</td><td>赚钱效应回暖</td></tr>
+          <tr><td class="k">跌停家数</td><td>8</td><td class="down">−3</td><td>亏钱效应收敛</td></tr>
+          <tr><td class="k">连板高度</td><td>5 板</td><td class="up">+1</td><td>情绪周期上行</td></tr>
+          <tr><td class="k">炸板率</td><td>32%</td><td class="down">−6pct</td><td>承接转强</td></tr>
+          <tr><td class="k">昨日涨停今日表现</td><td>+1.2%</td><td class="up">+0.4pct</td><td>接力意愿良好</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 行业周期 ================= -->
+<section id="tab-industry" class="tab">
+  <div class="grid">
+    <div class="card col-7">
+      <h3>申万一级行业当日涨跌幅（%）</h3>
+      <div class="card-sub">红涨绿跌 · 按涨跌幅排序（演示数据）</div>
+      <div id="ch-industry" class="chart" style="height:470px"></div>
+    </div>
+    <div class="card col-5">
+      <h3>周期时钟（增长 × 通胀 四象限）</h3>
+      <div class="card-sub">七大周期链当前位置：右上过热 / 左上复苏 / 左下衰退 / 右下滞胀</div>
+      <div id="ch-clock" class="chart" style="height:470px"></div>
+    </div>
+  </div>
+
+  <div class="card col-12" style="margin-bottom:14px">
+    <h3>七大周期链位置表</h3>
+    <div class="card-sub">周期位置判断依据《周期性行业全景投资观察手册》的指标体系（演示结论）</div>
+    <table>
+      <thead><tr><th>周期链</th><th>当前阶段</th><th>核心锚点指标</th><th>方向</th><th>应对要点</th></tr></thead>
+      <tbody>
+        <tr><td class="k">上游资源（铜铝煤）</td><td><span class="badge serious">繁荣后段</span></td>
+          <td>LME 铜价 · 港口库存</td><td class="down">见顶回落</td><td>逢高兑现，不左侧接</td></tr>
+        <tr><td class="k">中游制造</td><td><span class="badge good">复苏</span></td>
+          <td>PMI 新订单 · 产能利用率</td><td class="up">上行</td><td>关注订单改善龙头</td></tr>
+        <tr><td class="k">农业养殖</td><td><span class="badge good">深度亏损底</span></td>
+          <td>猪粮比 · 能繁母猪存栏</td><td class="neutral">寻底</td><td>左侧分批布局</td></tr>
+        <tr><td class="k">交运航运</td><td><span class="badge warn">高位钝化</span></td>
+          <td>BDI · SCFI 运价指数</td><td class="down">动能衰减</td><td>跟踪运价拐点</td></tr>
+        <tr><td class="k">地产链</td><td><span class="badge crit">衰退后段</span></td>
+          <td>新开工 · 二手房价格环比</td><td class="neutral">探底</td><td>等待量价企稳信号</td></tr>
+        <tr><td class="k">科技成长</td><td><span class="badge good">复苏上行</span></td>
+          <td>全球半导体销售额 · AI 资本开支</td><td class="up">强</td><td>主线仓位，回撤即机会</td></tr>
+        <tr><td class="k">金融</td><td><span class="badge good">温和修复</span></td>
+          <td>10Y 利率 · 社融增速</td><td class="up">弱复苏</td><td>高股息底仓配置</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card col-12">
+    <h3>行业成交占比变化（近 5 日均值 − 近 20 日均值，pct）</h3>
+    <div class="card-sub">资金聚集方向：占比抬升 = 交易拥挤度上升（演示数据）</div>
+    <div id="ch-sectorvol" class="chart" style="height:280px"></div>
+  </div>
+</section>
+
+<!-- ================= 个股价值 ================= -->
+<section id="tab-stock" class="tab">
+  <div class="filters">
+    <label>标的</label>
+    <select id="sel-stock">
+      <option>贵州茅台 · 600519</option>
+      <option>美的集团 · 000333</option>
+      <option>宁德时代 · 300750</option>
+    </select>
+    <label>评估框架</label>
+    <select><option>三维评估（赛道 × 质地 × 价格）</option><option>BR7 价值投资全流程</option></select>
+    <button class="act" onclick="toast('演示版：正式接入后此处触发重新评估')">重新评估</button>
+    <span class="note" style="margin:0">演示数据 · 当前展示 600519</span>
+  </div>
+
+  <div class="grid">
+    <div class="card col-5">
+      <h3>三维评估：赛道 × 质地 × 价格</h3>
+      <div class="card-sub">赛道（波特五力）· 质地（杜邦）· 价格（估值），0–100 分</div>
+      <div id="ch-radar3" class="chart" style="height:265px"></div>
+      <table>
+        <thead><tr><th>维度</th><th>得分</th><th>一句话结论</th></tr></thead>
+        <tbody>
+          <tr><td class="k">赛道（波特五力）</td><td>78</td>
+            <td><span class="badge good">优</span> 强品牌壁垒，替代品威胁低</td></tr>
+          <tr><td class="k">质地（杜邦）</td><td>88</td>
+            <td><span class="badge good">优</span> 高净利率驱动 ROE，低杠杆高现金</td></tr>
+          <tr><td class="k">价格（估值）</td><td>42</td>
+            <td><span class="badge warn">中性偏高</span> 绝对估值合理，分位不低</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card col-7">
+      <h3>BR7 深度评估结论</h3>
+      <div class="card-sub">巴菲特-芒格全流程 · 保守估值（演示结论）</div>
+      <div class="verdict-hero" style="margin-top:6px">
+        <span class="badge good">Go（有条件）</span>
+        <span class="badge neutral">护城河：宽 · 扩张型</span>
+        <span class="badge neutral">管理层：A</span>
+      </div>
+      <div class="meter-block">
+        <div class="meter-head"><span class="meter-name">现价 vs 保守内在价值区间（元）</span>
+          <span class="meter-val">现价 1,520</span></div>
+        <div class="range-meter">
+          <div class="zone" style="left:40%;width:45%"></div>
+          <div class="price" style="left:33.3%"></div>
+        </div>
+        <div class="range-legend"><span>1,200</span><span>内在价值区间 1,580 – 1,850</span><span>1,900</span></div>
+      </div>
+      <ul class="reasons">
+        <li>现价低于保守估值区间下限约 <b style="color:var(--ink)">4%</b>，安全边际偏薄，建议分批建仓而非一次性。</li>
+        <li>股东盈余 5 年复合增速 9.2%，自由现金流稳定，无控股股东质押等否决项。</li>
+        <li>主要风险：白酒行业景气下行传导至批价；估值分位处于历史 68%，弹性有限。</li>
+      </ul>
+      <div class="note">正式版：此处链接 BR7 十步全流程报告与逐年数据账本。</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-12">
+      <h3>估值分位（近 10 年）</h3>
+      <div class="card-sub">分位越高代表越贵；股息率分位越高代表越便宜</div>
+      <div class="grid" style="margin:0">
+        <div class="col-4 meter-block">
+          <div class="meter-head"><span class="meter-name">PE-TTM 分位</span>
+            <span class="meter-val">68% <span class="badge warn">偏高</span></span></div>
+          <div class="meter"><div class="meter-marker" style="left:68%"></div></div>
+        </div>
+        <div class="col-4 meter-block">
+          <div class="meter-head"><span class="meter-name">PB 分位</span>
+            <span class="meter-val">55% <span class="badge neutral">中性</span></span></div>
+          <div class="meter"><div class="meter-marker" style="left:55%"></div></div>
+        </div>
+        <div class="col-4 meter-block">
+          <div class="meter-head"><span class="meter-name">股息率分位</span>
+            <span class="meter-val">35% <span class="badge warn">偏低</span></span></div>
+          <div class="meter"><div class="meter-marker" style="left:35%"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-4">
+      <h3>杜邦拆解（TTM）</h3>
+      <div class="card-sub">ROE ≈ 净利率 × 周转率 × 权益乘数</div>
+      <div class="tiles" style="grid-template-columns:1fr 1fr;margin:0">
+        <div class="tile" style="border:none;background:var(--page);padding:8px 10px">
+          <div class="tile-label">净利率</div><div class="tile-value" style="font-size:19px">51.8%</div></div>
+        <div class="tile" style="border:none;background:var(--page);padding:8px 10px">
+          <div class="tile-label">总资产周转率</div><div class="tile-value" style="font-size:19px">0.41 次</div></div>
+        <div class="tile" style="border:none;background:var(--page);padding:8px 10px">
+          <div class="tile-label">权益乘数</div><div class="tile-value" style="font-size:19px">1.32</div></div>
+        <div class="tile" style="border:none;background:var(--page);padding:8px 10px">
+          <div class="tile-label">ROE</div><div class="tile-value" style="font-size:19px;color:var(--s1)">27.9%</div></div>
+      </div>
+      <div class="note">高利润率、低杠杆的"轻资产高壁垒"模式，盈利质量高。</div>
+    </div>
+    <div class="card col-4">
+      <h3>ROE 走势（%）</h3>
+      <div class="card-sub">近 5 个年度</div>
+      <div id="ch-roe" class="chart" style="height:210px"></div>
+    </div>
+    <div class="card col-4">
+      <h3>净利润 · 自由现金流 · 股东盈余（亿元）</h3>
+      <div class="card-sub">近 5 个年度</div>
+      <div id="ch-profit" class="chart" style="height:210px"></div>
+    </div>
+  </div>
+
+  <div class="card col-12">
+    <h3>财务摘要（演示数据）</h3>
+    <div class="card-sub">数据账本支持跨年复核，正式版由 akshare 实时拉取</div>
+    <table>
+      <thead><tr><th>指标</th><th>2021</th><th>2022</th><th>2023</th><th>2024</th><th>2025E</th></tr></thead>
+      <tbody>
+        <tr><td class="k">营业收入（亿元）</td><td>1,094</td><td>1,275</td><td>1,505</td><td>1,708</td><td>1,789</td></tr>
+        <tr><td class="k">营收增速</td><td>+11.7%</td><td>+16.5%</td><td>+18.0%</td><td>+13.5%</td><td>+4.7%</td></tr>
+        <tr><td class="k">归母净利润（亿元）</td><td>524</td><td>627</td><td>747</td><td>786</td><td>801</td></tr>
+        <tr><td class="k">净利增速</td><td>+12.3%</td><td>+19.6%</td><td>+19.2%</td><td>+5.2%</td><td>+1.9%</td></tr>
+        <tr><td class="k">毛利率</td><td>91.5%</td><td>91.9%</td><td>92.0%</td><td>91.8%</td><td>91.6%</td></tr>
+        <tr><td class="k">ROE</td><td>29.9%</td><td>31.4%</td><td>34.2%</td><td>33.1%</td><td>31.8%</td></tr>
+        <tr><td class="k">自由现金流（亿元）</td><td>512</td><td>610</td><td>730</td><td>760</td><td>790</td></tr>
+        <tr><td class="k">股东盈余（亿元）</td><td>480</td><td>570</td><td>690</td><td>720</td><td>750</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= 技术分析 ================= -->
+<section id="tab-tech" class="tab">
+  <div class="filters">
+    <label>标的</label>
+    <select onchange="toast('演示版：正式接入后切换标的并重算缠论结构')">
+      <option>贵州茅台 · 600519 · 日线</option>
+      <option>上证指数 · 000001.SH · 日线</option>
+      <option>宁德时代 · 300750 · 日线</option>
+    </select>
+    <label>级别</label>
+    <select onchange="toast('演示版：多级别联立需接入分笔数据')">
+      <option>日线</option><option>60 分钟</option><option>30 分钟</option>
+    </select>
+    <label>副图指标</label>
+    <select id="sel-indicator">
+      <option value="macd">MACD</option><option value="rsi">RSI</option><option value="kdj">KDJ</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="tg-bi" checked>笔</label>
+    <label class="chk"><input type="checkbox" id="tg-zs" checked>中枢</label>
+    <label class="chk"><input type="checkbox" id="tg-bsp" checked>买卖点</label>
+    <label class="chk"><input type="checkbox" id="tg-ma">MA20</label>
+    <label class="chk"><input type="checkbox" id="tg-boll">BOLL</label>
+  </div>
+
+  <div class="card col-12" style="margin-bottom:14px">
+    <h3>缠论结构图：K 线 · 笔 · 中枢 · 买卖点</h3>
+    <div class="card-sub">演示标注（简化算法）；正式版由 Strategies/chan 引擎计算 · 支持滚轮缩放</div>
+    <div id="ch-tech" class="chart" style="height:560px"></div>
+  </div>
+
+  <div class="grid">
+    <div class="card col-7">
+      <h3>买卖点信号表</h3>
+      <div class="card-sub">由缠论引擎输出的结构化信号（演示）</div>
+      <table>
+        <thead><tr><th>日期</th><th>类型</th><th>价格</th><th>笔向</th><th>笔幅</th></tr></thead>
+        <tbody id="bsp-tbody"></tbody>
+      </table>
+    </div>
+    <div class="card col-5">
+      <h3>缠论结构速读</h3>
+      <div class="card-sub">面向平台用户的图例说明</div>
+      <ul class="reasons">
+        <li><b style="color:var(--ink)">笔</b>：相邻顶底分型的连线，图中的折线，是结构的最小单元。</li>
+        <li><b style="color:var(--ink)">中枢</b>：至少三笔重叠区间（蓝色矩形），代表多空平衡的成交密集区。</li>
+        <li><b style="color:var(--ink)">一类买点 B1</b>：下跌趋势背驰处，赔率最高但需确认。</li>
+        <li><b style="color:var(--ink)">二类买点 B2</b>：一类买点后首次回调不创新低，胜率较优。</li>
+        <li><b style="color:var(--ink)">卖点 S</b>：与买点镜像，上涨背驰或中枢上沿承压。</li>
+      </ul>
+      <div class="note">信号与⑤维联动：仅对④维评估为 Go 的标的，才纳入买入候选池。</div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<div class="wrap">
+  <footer>
+    本页面为投研平台 UI 原型，所有数字均为演示数据，不构成任何投资建议。
+    正式版规划：数据层接入 DataBasis（baostock / akshare / 本地 kline.db），缠论结构由 Strategies/chan 引擎计算，
+    三维评估与 BR7 深评由 Evaluators 插件提供 —— 详见 discuss/平台化改造方案.md。
+  </footer>
+</div>
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   全局配置与工具函数
+   ============================================================ */
+const C = {
+  s1:'#3987e5', s2:'#199e70', s3:'#c98500', s4:'#008300', s5:'#9085e9',
+  up:'#e66767', down:'#199e70',                 // A股约定：红涨绿跌
+  ink2:'#c3c2b7', muted:'#898781', grid:'#2c2c2a', base:'#383835'
+};
+const FONT = 'system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif';
+
+// 可复现伪随机（mulberry32）：保证每次打开页面演示数据一致
+function rng(seed){
+  return function(){
+    seed|=0; seed=seed+0x6D2B79F5|0;
+    let t=Math.imul(seed^seed>>>15,1|seed);
+    t=t+Math.imul(t^t>>>7,61|t)^t;
+    return ((t^t>>>14)>>>0)/4294967296;
+  };
+}
+// 随机游走：n 期，从 start 出发，vol 日波动率，drift 每期漂移
+function walk(n,start,vol,drift,r){
+  const out=[start];
+  for(let i=1;i<n;i++) out.push(out[i-1]*(1+drift+(r()-0.5)*vol));
+  return out;
+}
+// 生成最近 n 个交易日标签（跳过周末，止于 2026-11-18）
+function genDates(n){
+  const out=[]; const d=new Date(2026,10,18);
+  while(out.length<n){
+    const wd=d.getDay();
+    if(wd!==0&&wd!==6) out.push(d.toISOString().slice(0,10));
+    d.setDate(d.getDate()-1);
+  }
+  return out.reverse();
+}
+const fmt2 = v => Math.round(v*100)/100;
+
+/* ---------- ECharts 公共样式 ---------- */
+const TIP = {
+  backgroundColor:'#222221', borderColor:'rgba(255,255,255,.14)',
+  textStyle:{color:'#fff',fontFamily:FONT,fontSize:12},
+  axisPointer:{lineStyle:{color:C.base}}
+};
+// 折线图通用轴样式
+function catAxis(extra){ return Object.assign({type:'category',data:[],
+  axisLine:{lineStyle:{color:C.base}},axisTick:{show:false},
+  axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}},extra||{}); }
+function valAxis(extra){ return Object.assign({type:'value',scale:true,
+  axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:C.grid}}},
+  extra||{}); }
+
+/* ---------- 图表注册与懒初始化 ---------- */
+const charts = {};
+function initChart(id, option){
+  if(charts[id]) return;
+  const el=document.getElementById(id);
+  if(!el || el.offsetParent===null) return;   // 未显示的页签稍后初始化
+  const c=echarts.init(el);
+  c.setOption(option);
+  charts[id]=c;
+}
+window.addEventListener('resize',()=>Object.values(charts).forEach(c=>c.resize()));
+
+/* ---------- 页签切换 ---------- */
+function switchTab(name){
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('active',s.id==='tab-'+name));
+  initChartsFor(name);
+  window.scrollTo({top:0});
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
+
+function toast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2200);
+}
+
+/* ============================================================
+   演示数据生成
+   ============================================================ */
+const DATES = genDates(250);
+const DATES30 = DATES.slice(-30);
+
+// 全球股指归一化（起点=100），drift 让一年累计涨幅落到设定值
+function indexed(seed, total){
+  const r=rng(seed);
+  const w=walk(250,100,0.014,(total-1)/250,r);
+  return w.map(v=>Math.round(v*10)/10);
+}
+const G = {
+  spx:indexed(11,1.12), ndx:indexed(22,1.21), n225:indexed(33,0.97),
+  dax:indexed(44,1.08), hsi:indexed(55,1.16)
+};
+const A = {
+  sh:indexed(66,1.09), sz:indexed(77,1.12), cyb:indexed(88,1.05), kc50:indexed(99,1.18)
+};
+
+// 市场广度（近30日上涨/下跌家数，合计约5000）
+const br=rng(111);
+const BREADTH_UP=[], BREADTH_DN=[];
+for(let i=0;i<30;i++){ const u=1400+Math.floor(br()*2300); BREADTH_UP.push(u); BREADTH_DN.push(-1*(5000-u-30-Math.floor(br()*60))); }
+
+// 北向资金净流入（亿元）
+const nr=rng(222); const NORTH=[];
+for(let i=0;i<30;i++){ NORTH.push(Math.round((nr()-0.42)*160)); }
+
+// 两融余额（亿元）
+const MARGIN = walk(120,16800,0.006,0.0011,rng(333)).map(v=>Math.round(v));
+// 风格比值（沪深300/中证2000）
+const STYLE = walk(250,0.78,0.008,-0.0008,rng(444)).map(v=>Math.round(v*1000)/1000);
+
+// 行业涨跌幅（申万一级，演示）
+const INDUSTRY=[['半导体',3.2],['证券',2.1],['电池',1.8],['军工电子',1.2],['有色金属',0.9],
+  ['通信服务',0.6],['医药生物',0.3],['食品饮料',-0.2],['银行',-0.4],['房地产开发',-0.9],
+  ['建筑装饰',-1.1],['农牧饲渔',-1.4],['煤炭开采',-1.8],['石油石化',-2.2]];
+
+// 周期时钟散点：[通胀动能, 增长动能]
+const CLOCK=[
+  {name:'上游资源',x:0.72,y:0.50},{name:'中游制造',x:0.15,y:0.62},
+  {name:'农业养殖',x:-0.55,y:-0.25},{name:'交运航运',x:0.78,y:-0.35},
+  {name:'地产链',x:-0.68,y:-0.60},{name:'科技成长',x:0.10,y:0.82},
+  {name:'金融',x:-0.20,y:0.32}
+];
+
+// 行业成交占比变化（pct）
+const SECVOL=[['半导体',2.6],['电池',1.8],['证券',1.2],['通信',0.6],['医药生物',0.2],
+  ['银行',-0.3],['煤炭',-0.9],['石油石化',-1.4]];
+
+/* ============================================================
+   各页签图表
+   ============================================================ */
+function sparkOption(data){
+  // 迷你趋势线：无轴、细线、跟随悬停
+  return {
+    animation:false,
+    grid:{left:0,right:0,top:2,bottom:0},
+    xAxis:{type:'category',show:false,data:data.map((_,i)=>i)},
+    yAxis:{type:'value',show:false,scale:true},
+    tooltip:Object.assign({trigger:'axis',formatter:p=>`${p[0].dataIndex} · ${p[0].value}`},TIP),
+    series:[{type:'line',data:data.map(v=>Math.round(v*100)/100),symbol:'none',
+      lineStyle:{width:2,color:C.s1},itemStyle:{color:C.s1}}]
+  };
+}
+
+function initOverview(){
+  // 五维健康度雷达（单系列）
+  initChart('ch-radar5',{
+    tooltip:TIP,
+    radar:{
+      indicator:[{name:'全球环境',max:100},{name:'A股情绪',max:100},{name:'行业景气',max:100},
+                 {name:'个股价值',max:100},{name:'技术信号',max:100}],
+      center:['50%','52%'],radius:'68%',
+      axisName:{color:C.ink2,fontSize:12,fontFamily:FONT},
+      splitLine:{lineStyle:{color:C.grid}},splitArea:{areaStyle:{color:['transparent','rgba(255,255,255,.02)']}},
+      axisLine:{lineStyle:{color:C.base}}
+    },
+    series:[{type:'radar',data:[{value:[62,45,58,70,55],name:'当前评分',
+      areaStyle:{color:'rgba(57,135,229,.25)'},lineStyle:{color:C.s1,width:2},
+      itemStyle:{color:C.s1},symbolSize:5}],
+      label:{color:C.ink2,fontFamily:FONT}}]
+  });
+}
+
+function initGlobal(){
+  // KPI 迷你图
+  [['sp-spx',G.spx],['sp-ndx',G.ndx],['sp-dji',walk(60,44000,0.008,0.0006,rng(1))],
+   ['sp-n225',G.n225],['sp-dax',G.dax],['sp-hsi',G.hsi]]
+   .forEach(([id,d])=>initChart(id,sparkOption(d)));
+  // 全球股指归一化：5系列，带图例 + 线端直接标签（CVD 底线区间的次级编码）
+  const series=[['标普500',G.spx,C.s1],['纳斯达克',G.ndx,C.s2],['日经225',G.n225,C.s3],
+                ['德国DAX',G.dax,C.s4],['恒生指数',G.hsi,C.s5]]
+   .map(([n,d,c])=>({name:n,type:'line',data:d,symbol:'none',lineStyle:{width:2,color:c},
+     itemStyle:{color:c},endLabel:{show:true,formatter:n,color:c,fontFamily:FONT,fontSize:11,distance:6}}));
+  initChart('ch-global',{
+    color:[C.s1,C.s2,C.s3,C.s4,C.s5],
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    legend:{top:0,textStyle:{color:C.ink2,fontFamily:FONT,fontSize:12},itemWidth:16,itemHeight:2},
+    grid:{left:44,right:70,top:34,bottom:26},
+    xAxis:catAxis({data:DATES,axisLabel:{color:C.muted,fontSize:10,formatter:v=>v.slice(0,7)}}),
+    yAxis:valAxis({axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}}),
+    series:series
+  });
+  // 利率/汇率/商品小卡
+  [['g-us10y',walk(180,4.55,0.02,-0.0011,rng(5))],['g-dxy',walk(180,107.5,0.006,-0.00025,rng(6))],
+   ['g-gold',walk(180,2400,0.01,0.0016,rng(7))],['g-oil',walk(180,72,0.02,-0.0015,rng(8))]]
+   .forEach(([id,d])=>initChart(id,sparkOption(d)));
+}
+
+function initAshare(){
+  [['sp-sh',A.sh],['sp-sz',A.sz],['sp-cyb',A.cyb],['sp-kc50',A.kc50],
+   ['sp-amt',walk(60,16000,0.05,0.003,rng(9))],
+   ['sp-breadth',BREADTH_UP.map(v=>Math.round(v/24))]]
+   .forEach(([id,d])=>initChart(id,sparkOption(d)));
+  // 指数归一化（4系列）
+  const series=[['上证指数',A.sh,C.s1],['深证成指',A.sz,C.s2],['创业板指',A.cyb,C.s3],['科创50',A.kc50,C.s5]]
+   .map(([n,d,c])=>({name:n,type:'line',data:d,symbol:'none',lineStyle:{width:2,color:c},
+     itemStyle:{color:c},endLabel:{show:true,formatter:n,color:c,fontFamily:FONT,fontSize:11,distance:6}}));
+  initChart('ch-ashare-idx',{
+    color:[C.s1,C.s2,C.s3,C.s5],
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    legend:{top:0,textStyle:{color:C.ink2,fontFamily:FONT,fontSize:12},itemWidth:16,itemHeight:2},
+    grid:{left:44,right:70,top:34,bottom:26},
+    xAxis:catAxis({data:DATES,axisLabel:{color:C.muted,fontSize:10,formatter:v=>v.slice(0,7)}}),
+    yAxis:valAxis({axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}}),
+    series:series
+  });
+  // 风格轮动：单系列 + 均值参考线
+  initChart('ch-style',{
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    grid:{left:44,right:14,top:16,bottom:24},
+    xAxis:catAxis({data:DATES,axisLabel:{color:C.muted,fontSize:10,formatter:v=>v.slice(0,7)}}),
+    yAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}}),
+    series:[{type:'line',data:STYLE,symbol:'none',lineStyle:{width:2,color:C.s1},
+      itemStyle:{color:C.s1},
+      markLine:{symbol:'none',lineStyle:{color:C.base,type:'solid'},label:{color:C.muted,fontSize:10,formatter:'一年均值'},
+        data:[{yAxis:STYLE.reduce((a,b)=>a+b,0)/STYLE.length}]}}]
+  });
+  // 市场广度：红涨绿跌，围绕 0 的分歧条形
+  initChart('ch-breadth',{
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    legend:{top:0,textStyle:{color:C.ink2,fontFamily:FONT,fontSize:12},itemWidth:12,itemHeight:8},
+    grid:{left:52,right:16,top:30,bottom:24},
+    xAxis:catAxis({data:DATES30,axisLabel:{color:C.muted,fontSize:10,formatter:v=>v.slice(5)}}),
+    yAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}}),
+    series:[
+      {name:'上涨家数',type:'bar',stack:'b',data:BREADTH_UP,
+       itemStyle:{color:C.up,borderRadius:[2,2,0,0]},barWidth:'55%'},
+      {name:'下跌家数',type:'bar',stack:'b',data:BREADTH_DN,
+       itemStyle:{color:C.down,borderRadius:[0,0,2,2]}}
+    ]
+  });
+  // 北向资金：正负着色
+  initChart('ch-north',{
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    grid:{left:44,right:16,top:16,bottom:24},
+    xAxis:catAxis({data:DATES30,axisLabel:{color:C.muted,fontSize:10,formatter:v=>v.slice(5)}}),
+    yAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}}),
+    series:[{type:'bar',data:NORTH,barWidth:'55%',
+      itemStyle:{color:p=>p.value>=0?C.up:C.down,borderRadius:2}}]
+  });
+  // 两融余额
+  initChart('ch-margin',{
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    grid:{left:52,right:16,top:16,bottom:24},
+    xAxis:catAxis({data:DATES.slice(-120),axisLabel:{color:C.muted,fontSize:10,formatter:v=>v.slice(0,7)}}),
+    yAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}}),
+    series:[{type:'line',data:MARGIN,symbol:'none',lineStyle:{width:2,color:C.s1},
+      itemStyle:{color:C.s1},areaStyle:{color:'rgba(57,135,229,.10)'}}]
+  });
+}
+
+function initIndustry(){
+  // 申万行业涨跌幅：水平分歧条形，正负着色，端点直接标注数值
+  const sorted=[...INDUSTRY].sort((a,b)=>b[1]-a[1]);
+  initChart('ch-industry',{
+    tooltip:Object.assign({trigger:'item',formatter:p=>`${p.name}：${p.value>0?'+':''}${p.value}%`},TIP),
+    grid:{left:78,right:46,top:8,bottom:26},
+    xAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11,
+      formatter:v=>v+'%'}}),
+    yAxis:catAxis({type:'category',data:sorted.map(d=>d[0]),
+      axisLabel:{color:C.ink2,fontFamily:FONT,fontSize:12}}),
+    series:[{type:'bar',data:sorted.map(d=>d[1]),barWidth:'58%',
+      itemStyle:{color:p=>p.value>=0?C.up:C.down,borderRadius:2},
+      label:{show:true,position:p=>p.value>=0?'right':'left',
+        color:C.ink2,fontFamily:FONT,fontSize:11,
+        formatter:p=>(p.value>0?'+':'')+p.value+'%'}}]
+  });
+  // 周期时钟：增长×通胀四象限散点，单色点 + 名称直接标注
+  initChart('ch-clock',{
+    tooltip:Object.assign({trigger:'item',formatter:p=>`${p.data.name}<br/>通胀动能 ${p.data.x} · 增长动能 ${p.data.y}`},TIP),
+    grid:{left:44,right:24,top:30,bottom:36},
+    xAxis:{min:-1,max:1,name:'通胀动能 →',nameLocation:'end',nameTextStyle:{color:C.muted,fontSize:11},
+      axisLine:{lineStyle:{color:C.base}},axisTick:{show:false},splitLine:{show:false},
+      axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}},
+    yAxis:{min:-1,max:1,name:'增长动能 →',nameLocation:'end',nameTextStyle:{color:C.muted,fontSize:11},
+      axisLine:{lineStyle:{color:C.base}},axisTick:{show:false},splitLine:{show:false},
+      axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}},
+    series:[{
+      type:'scatter',symbolSize:14,
+      data:CLOCK.map(d=>({name:d.name,value:[d.x,d.y],label:{show:true,formatter:d.name,
+        position:'top',color:C.ink2,fontFamily:FONT,fontSize:12}})),
+      itemStyle:{color:'rgba(57,135,229,.85)',borderColor:'#1a1a19',borderWidth:2},
+      markLine:{symbol:'none',silent:true,lineStyle:{color:C.base,type:'solid'},
+        label:{show:false},data:[{xAxis:0},{yAxis:0}]},
+      markArea:{silent:true,itemStyle:{color:'transparent'},label:{show:true,color:C.muted,fontFamily:FONT,fontSize:12},
+        data:[[
+          {xAxis:-1,yAxis:1,name:'复苏'},{xAxis:0,yAxis:0}
+        ],[
+          {xAxis:0,yAxis:1,name:'过热'},{xAxis:1,yAxis:0}
+        ],[
+          {xAxis:-1,yAxis:0,name:'衰退'},{xAxis:0,yAxis:-1}
+        ],[
+          {xAxis:0,yAxis:0,name:'滞胀'},{xAxis:1,yAxis:-1}
+        ]]}
+    }]
+  });
+  // 行业成交占比变化
+  initChart('ch-sectorvol',{
+    tooltip:Object.assign({trigger:'item',formatter:p=>`${p.name}：${p.value>0?'+':''}${p.value}pct`},TIP),
+    grid:{left:70,right:46,top:8,bottom:26},
+    xAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11,formatter:v=>v+'pct'}}),
+    yAxis:catAxis({type:'category',data:[...SECVOL].sort((a,b)=>b[1]-a[1]).map(d=>d[0]),
+      axisLabel:{color:C.ink2,fontFamily:FONT,fontSize:12}}),
+    series:[{type:'bar',barWidth:'58%',
+      data:[...SECVOL].sort((a,b)=>b[1]-a[1]).map(d=>d[1]),
+      itemStyle:{color:p=>p.value>=0?C.up:C.down,borderRadius:2},
+      label:{show:true,position:p=>p.value>=0?'right':'left',color:C.ink2,fontFamily:FONT,fontSize:11,
+        formatter:p=>(p.value>0?'+':'')+p.value}}]
+  });
+}
+
+function initStock(){
+  // 三维评估雷达
+  initChart('ch-radar3',{
+    tooltip:TIP,
+    radar:{
+      indicator:[{name:'赛道（波特五力）',max:100},{name:'质地（杜邦）',max:100},{name:'价格（估值）',max:100}],
+      center:['50%','54%'],radius:'66%',
+      axisName:{color:C.ink2,fontSize:12,fontFamily:FONT},
+      splitLine:{lineStyle:{color:C.grid}},splitArea:{areaStyle:{color:['transparent','rgba(255,255,255,.02)']}},
+      axisLine:{lineStyle:{color:C.base}}
+    },
+    series:[{type:'radar',data:[{value:[78,88,42],name:'三维得分',
+      areaStyle:{color:'rgba(57,135,229,.25)'},lineStyle:{color:C.s1,width:2},
+      itemStyle:{color:C.s1},symbolSize:5,label:{show:true,color:C.ink2,fontFamily:FONT}}]}]
+  });
+  // ROE 走势（单系列柱形，同一色）
+  initChart('ch-roe',{
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    grid:{left:38,right:10,top:14,bottom:24},
+    xAxis:catAxis({data:['2021','2022','2023','2024','2025E']}),
+    yAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11,formatter:'{value}%'}}),
+    series:[{type:'bar',data:[29.9,31.4,34.2,33.1,31.8],barWidth:'46%',
+      itemStyle:{color:C.s1,borderRadius:[2,2,0,0]},
+      label:{show:true,position:'top',color:C.ink2,fontFamily:FONT,fontSize:11,formatter:'{c}%'}}]
+  });
+  // 净利/FCF/股东盈余（3系列折线）
+  const yrs=['2021','2022','2023','2024','2025E'];
+  const mk=(n,d,c)=>({name:n,type:'line',data:d,symbol:'circle',symbolSize:6,
+    lineStyle:{width:2,color:c},itemStyle:{color:c}});
+  initChart('ch-profit',{
+    color:[C.s1,C.s2,C.s3],
+    tooltip:Object.assign({trigger:'axis'},TIP),
+    legend:{top:0,textStyle:{color:C.ink2,fontFamily:FONT,fontSize:11},itemWidth:16,itemHeight:2},
+    grid:{left:44,right:12,top:30,bottom:24},
+    xAxis:catAxis({data:yrs}),
+    yAxis:valAxis({scale:false,axisLabel:{color:C.muted,fontFamily:FONT,fontSize:11}}),
+    series:[mk('归母净利润',[524,627,747,786,801],C.s1),
+            mk('自由现金流',[512,610,730,760,790],C.s2),
+            mk('股东盈余',[480,570,690,720,750],C.s3)]
+  });
+}
+
+/* ============================================================
+   技术分析：K线 + 笔/中枢/买卖点 + 副图指标
+   ============================================================ */
+// 生成演示 K 线（开、收、低、高），seed 固定保证结构稳定
+const TECH_DATES = DATES.slice(-120);
+function genKline(){
+  const r=rng(2026); const k=[]; let p=1180;
+  for(let i=0;i<120;i++){
+    const o=p, c=o*(1+(r()-0.47)*0.030);
+    const hi=Math.max(o,c)*(1+r()*0.012), lo=Math.min(o,c)*(1-r()*0.012);
+    k.push([fmt2(o),fmt2(c),fmt2(lo),fmt2(hi)]); p=c;
+  }
+  return k;
+}
+const KLINE=genKline();
+const CLOSES=KLINE.map(d=>d[1]);
+
+// 简化"笔"：分段交替取极值（演示标注，非严格缠论算法）
+function fakeBi(k){
+  const pts=[]; let i=0, wantHigh=false;
+  while(i<k.length-2){
+    const end=Math.min(i+12,k.length); let best=i;
+    for(let j=i;j<end;j++){
+      const v=wantHigh?k[j][3]:k[j][2], bv=wantHigh?k[best][3]:k[best][2];
+      if(wantHigh? v>bv : v<bv) best=j;
+    }
+    pts.push({i:best,p:wantHigh?k[best][3]:k[best][2],high:wantHigh});
+    i=best+1; wantHigh=!wantHigh;
+  }
+  return pts;
+}
+const BI=fakeBi(KLINE);
+
+// 中枢：相邻同向端点重叠区间（演示）
+function fakeZs(pts){
+  const zs=[];
+  for(let m=0;m+2<pts.length;m++){
+    if(pts[m].high===pts[m+2].high){
+      const top=Math.min(pts[m].p,pts[m+2].p), bottom=pts[m+1].p;
+      if(top>bottom*1.005) zs.push({x1:pts[m].i,x2:pts[m+2].i,top:fmt2(top),bottom:fmt2(bottom*1.002)});
+    }
+  }
+  return zs;
+}
+const ZS=fakeZs(BI);
+
+// 买卖点（演示）：低点标 B1/B2，最高点标 S1
+const LOWS=BI.filter(p=>!p.high), HIGHS=BI.filter(p=>p.high);
+const BSPS=[
+  {idx:LOWS[0].i, price:LOWS[0].p, type:'B1', dir:'下→上', amp:'—'},
+  {idx:HIGHS.reduce((a,b)=>a.p>b.p?a:b).i, price:HIGHS.reduce((a,b)=>a.p>b.p?a:b).p, type:'S1', dir:'上→下', amp:'—'},
+  {idx:LOWS[LOWS.length-1].i, price:LOWS[LOWS.length-1].p, type:'B2', dir:'下→上', amp:'—'}
+];
+
+// 指标计算（演示用标准算法）
+function ema(arr,n){ const out=[]; let e=arr[0]; arr.forEach((v,i)=>{ e=(v-e)*2/(n+1)+e; out.push(e); }); return out; }
+function calcMacd(){
+  const dif=[],dea=[],bar=[];
+  const e12=ema(CLOSES,12), e26=ema(CLOSES,26);
+  CLOSES.forEach((_,i)=>{ dif.push(e12[i]-e26[i]); });
+  let d=dif[0];
+  dif.forEach((v,i)=>{ d=(v-d)*2/(9+1)+d; dea.push(d); bar.push((v-d)*2); });
+  return {dif,dea,bar};
+}
+function calcRsi(){
+  const out=[50];
+  for(let i=1;i<CLOSES.length;i++){
+    let g=0,l=0;
+    for(let j=Math.max(1,i-13);j<=i;j++){
+      const d=CLOSES[j]-CLOSES[j-1]; if(d>0) g+=d; else l-=d;
+    }
+    out.push(l===0?100:Math.round(100-100/(1+g/l)));
+  }
+  return out;
+}
+function calcKdj(){
+  const K=[50],D=[50],J=[50];
+  for(let i=8;i<CLOSES.length;i++){
+    let hi=-1e9,lo=1e9;
+    for(let j=i-8;j<=i;j++){ hi=Math.max(hi,KLINE[j][3]); lo=Math.min(lo,KLINE[j][2]); }
+    const rsv=(CLOSES[i]-lo)/(hi-lo)*100;
+    K.push(K[K.length-1]*2/3+rsv/3); D.push(D[D.length-1]*2/3+K[K.length-1]/3);
+    J.push(3*K[K.length-1]-2*D[D.length-1]);
+  }
+  return {K,D,J};
+}
+function calcBoll(){
+  const mid=[],up=[],dn=[];
+  for(let i=19;i<CLOSES.length;i++){
+    const seg=CLOSES.slice(i-19,i+1);
+    const m=seg.reduce((a,b)=>a+b,0)/20;
+    const sd=Math.sqrt(seg.reduce((a,b)=>a+(b-m)*(b-m),0)/20);
+    mid.push(m); up.push(m+2*sd); dn.push(m-2*sd);
+  }
+  return {mid,up,dn,start:19};
+}
+
+// 渲染技术分析主图（按当前开关状态整体重建）
+function renderTech(){
+  const st={
+    bi:document.getElementById('tg-bi').checked, zs:document.getElementById('tg-zs').checked,
+    bsp:document.getElementById('tg-bsp').checked, ma:document.getElementById('tg-ma').checked,
+    boll:document.getElementById('tg-boll').checked, ind:document.getElementById('sel-indicator').value
+  };
+  // 主图系列：K线
+  const series=[{
+    name:'K线',type:'candlestick',data:KLINE,xAxisIndex:0,yAxisIndex:0,
+    itemStyle:{color:C.up,color0:C.down,borderColor:C.up,borderColor0:C.down}
+  }];
+  if(st.ma) series.push({name:'MA20',type:'line',data:ema(CLOSES,20).map(v=>fmt2(v)),
+    symbol:'none',lineStyle:{width:1.5,color:C.s3},itemStyle:{color:C.s3}});
+  if(st.boll){
+    const b=calcBoll();
+    [[b.up,'上轨'],[b.mid,'中轨'],[b.dn,'下轨']].forEach(([arr,n],k)=>{
+      series.push({name:'BOLL'+n,type:'line',symbol:'none',
+        data:arr.map(v=>fmt2(v)).map((v,i)=>[i+b.start,v]),
+        lineStyle:{width:1.2,color:[C.s5,C.ink2,C.s5][k]},itemStyle:{color:[C.s5,C.ink2,C.s5][k]}});
+    });
+  }
+  if(st.bi) series.push({name:'笔',type:'line',symbol:'circle',symbolSize:5,
+    data:BI.map(p=>[p.i,p.p]),lineStyle:{width:1.8,color:C.s1},
+    itemStyle:{color:C.s1},z:5});
+  if(st.bsp) series[0].markPoint={
+    symbol:'circle',symbolSize:11,
+    itemStyle:{color:'transparent',borderColor:p=>p.data.buy?C.up:C.down,borderWidth:2},
+    label:{show:true,fontFamily:FONT,fontSize:11,fontWeight:600,
+      color:p=>p.data.buy?C.up:C.down,position:'bottom',distance:8},
+    data:BSPS.map(b=>({coord:[b.idx,b.price],value:b.type,buy:b.type[0]==='B',
+      label:{position:b.type[0]==='B'?'bottom':'top'}}))
+  };
+  if(st.zs) series[0].markArea={
+    silent:true,
+    itemStyle:{color:'rgba(57,135,229,.13)',borderColor:C.s1,borderWidth:1},
+    label:{show:true,position:'insideTop',color:C.s1,fontFamily:FONT,fontSize:11},
+    data:ZS.map(z=>[{xAxis:z.x1,yAxis:z.bottom,name:'中枢'},{xAxis:z.x2,yAxis:z.top}])
+  };
+  // 副图指标
+  if(st.ind==='macd'){
+    const m=calcMacd();
+    series.push({name:'MACD',type:'bar',xAxisIndex:1,yAxisIndex:1,data:m.bar.map(v=>fmt2(v)),
+      itemStyle:{color:p=>p.value>=0?C.up:C.down},barWidth:'40%'});
+    series.push({name:'DIF',type:'line',xAxisIndex:1,yAxisIndex:1,data:m.dif.map(v=>fmt2(v)),
+      symbol:'none',lineStyle:{width:1.5,color:C.s1},itemStyle:{color:C.s1}});
+    series.push({name:'DEA',type:'line',xAxisIndex:1,yAxisIndex:1,data:m.dea.map(v=>fmt2(v)),
+      symbol:'none',lineStyle:{width:1.5,color:C.s3},itemStyle:{color:C.s3}});
+  }else if(st.ind==='rsi'){
+    series.push({name:'RSI(14)',type:'line',xAxisIndex:1,yAxisIndex:1,data:calcRsi(),
+      symbol:'none',lineStyle:{width:1.8,color:C.s1},itemStyle:{color:C.s1},
+      markLine:{symbol:'none',silent:true,lineStyle:{color:C.base,type:'solid'},
+        label:{color:C.muted,fontSize:10},data:[{yAxis:70,name:'70'},{yAxis:30,name:'30'}]}});
+  }else{
+    const kdj=calcKdj();
+    [['K',kdj.K,C.s1],['D',kdj.D,C.s3],['J',kdj.J,C.s2]].forEach(([n,d,c])=>{
+      series.push({name:n,type:'line',xAxisIndex:1,yAxisIndex:1,data:d.map(v=>fmt2(v)),
+        symbol:'none',lineStyle:{width:1.5,color:c},itemStyle:{color:c}});
+    });
+  }
+  const opt={
+    animation:false,
+    tooltip:Object.assign({trigger:'axis',axisPointer:{type:'cross',link:[{xAxisIndex:'all'}],
+      crossStyle:{color:C.base}}},TIP),
+    legend:{top:0,textStyle:{color:C.ink2,fontFamily:FONT,fontSize:12},itemWidth:16,itemHeight:2,
+      data:st.ma?['MA20']:(st.boll?['BOLL上轨','BOLL中轨','BOLL下轨']:[])},
+    axisPointer:{link:[{xAxisIndex:'all'}]},
+    grid:[{left:56,right:16,top:30,height:'52%'},
+          {left:56,right:16,top:'67%',height:'19%'}],
+    xAxis:[catAxis({gridIndex:0,data:TECH_DATES}),
+           catAxis({gridIndex:1,data:TECH_DATES,axisLabel:{show:false}})],
+    yAxis:[valAxis({gridIndex:0,scale:true}),
+           valAxis({gridIndex:1,scale:true,splitNumber:2})],
+    dataZoom:[
+      {type:'inside',xAxisIndex:[0,1],start:35,end:100},
+      {type:'slider',xAxisIndex:[0,1],bottom:2,height:16,
+        borderColor:C.base,backgroundColor:'transparent',
+        fillerColor:'rgba(57,135,229,.15)',handleStyle:{color:C.s1},
+        textStyle:{color:C.muted,fontSize:10}}
+    ],
+    series:series
+  };
+  if(charts['ch-tech']){ charts['ch-tech'].setOption(opt,true); }
+  else initChart('ch-tech',opt);
+}
+
+// 买卖点表格（由演示信号生成）
+function renderBspTable(){
+  const tb=document.getElementById('bsp-tbody');
+  tb.innerHTML=BSPS.map(b=>{
+    const buy=b.type[0]==='B';
+    return `<tr><td>${TECH_DATES[b.idx]}</td>
+      <td style="color:${buy?C.up:C.down};font-weight:600">${b.type} ${buy?'买点':'卖点'}</td>
+      <td>${b.price.toFixed(2)}</td><td>${b.dir}</td><td>${b.amp}</td></tr>`;
+  }).join('');
+}
+
+/* ============================================================
+   页签初始化调度
+   ============================================================ */
+function initChartsFor(tab){
+  if(tab==='overview') initOverview();
+  else if(tab==='global') initGlobal();
+  else if(tab==='ashare') initAshare();
+  else if(tab==='industry') initIndustry();
+  else if(tab==='stock') initStock();
+  else if(tab==='tech'){ renderTech(); renderBspTable(); }
+}
+// 技术分析页控件的联动
+['sel-indicator','tg-bi','tg-zs','tg-bsp','tg-ma','tg-boll'].forEach(id=>{
+  document.getElementById(id).addEventListener('change',renderTech);
+});
+// 首屏初始化（支持 ?tab=xxx 或 #tab-xxx 深链直达页签）
+// 首屏初始化（支持 ?tab=xxx 或 #tab-xxx 深链直达页签；?tab=all 为调试模式）
+(function(){
+  const q = new URLSearchParams(location.search).get('tab');
+  const h = (location.hash.match(/^#tab-(\w+)$/)||[])[1];
+  const name = q || h;
+  if(name === 'all'){                       // 调试模式：所有页签纵排渲染，便于一次性检查
+    document.querySelectorAll('.tab').forEach(s=>s.classList.add('active'));
+    ['overview','global','ashare','industry','stock','tech'].forEach(initChartsFor);
+    return;
+  }
+  if(name && document.getElementById('tab-'+name)) switchTab(name);
+  else initChartsFor('overview');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+indicator,date,value,unit,source
+sow_inventory,2026-03-31,3904,万头,官方·全国畜牧总站2026Q1季报文章(nahs.org.cn/jcyj/jcgz/202604/t20260420_471742.htm)
+sow_inventory,2026-06-30,3780,万头,官方·全国畜牧总站2026Q2季报文章(nahs.org.cn/jcyj/jcgz/202607/t20260716_473413.htm)
+sow_inventory,2026-09-30,3602,万头,官方·全国畜牧总站2026Q3季报文章(nahs.org.cn/jcyj/jcgz/202610/t20261020_475092.htm)
