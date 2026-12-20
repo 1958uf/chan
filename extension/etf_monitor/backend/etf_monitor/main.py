@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import router
+from .api.database_routes import database_router
+from .api.flow_routes import flow_router
 from .api.shares_routes import shares_router
 from .config import ROOT, Settings, default_etfs
 from .demo import DEMO_NOW, DemoProvider, seed_demo
@@ -118,6 +120,8 @@ def create_app(settings: Settings | None = None, provider=None, clock=None):
 
     app.include_router(router)
     app.include_router(shares_router)
+    app.include_router(database_router)
+    app.include_router(flow_router)
     dist = ROOT / "frontend" / "dist"
     if dist.is_dir() and (dist / "index.html").is_file():
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

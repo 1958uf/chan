@@ -18,7 +18,7 @@ class BoundedHTTP:
         self.timeout = settings.request_timeout
         self.retries = settings.max_retries
         self.client = client or httpx.Client(timeout=httpx.Timeout(self.timeout), follow_redirects=False,
-            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://fund.eastmoney.com/"})
+            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn/"})
         self.sleeper = sleeper
         self.clock = time.monotonic
         self.max_bytes = 32 * 1024 * 1024

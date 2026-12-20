@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { ApiMode, SharesHistoryStatusItem, Task, TaskRequest } from '../api/types';
-import { Badge, Empty, number, ResourceStatus, useMutation, useResource } from '../ui';
+import { Badge, Empty, errorText, number, ResourceStatus, useMutation, useResource } from '../ui';
 
 // 历史授权起点；逐产品实际目标由后端按上市交易日取较晚者。
 export const SHARES_HISTORY_START = '2024-01-01';
@@ -73,7 +73,7 @@ export function SharesHistoryStatus({ code = '', group = '', assetClass = '' }: 
     {submitted.length > 0 && <><h3>历史补采任务</h3><p className="muted">任务 submitted 仅表示已提交，不等于 completed；不估算进度，完成与缺口变化请读取后端任务和刷新历史覆盖。</p><ResourceStatus resource={tasks} /><div className="table-wrap"><table><thead><tr><th>任务编号</th><th>后端状态</th><th>消息</th></tr></thead><tbody>{submitted.map(snapshot => {
       const latest = tasks.data?.items.find(task => task.id === snapshot.id);
       const task = latest || snapshot;
-      return <tr key={task.id}><td>{task.id}</td><td><Badge value={task.status} />{!latest && <small>列表未返回此任务，当前为提交响应，不推断终态</small>}</td><td>{task.message || '暂无后端消息'}{task.errors?.map((error, index) => <small className="warn-text" key={index}>{error}</small>)}</td></tr>;
+      return <tr key={task.id}><td>{task.id}</td><td><Badge value={task.status} />{!latest && <small>列表未返回此任务，当前为提交响应，不推断终态</small>}</td><td>{task.message || '暂无后端消息'}{task.errors?.map((error, index) => <small className="warn-text" key={index}>{errorText(error)}</small>)}</td></tr>;
     })}</tbody></table></div></>}
   </section>;
 }

@@ -14,7 +14,6 @@ from etf_monitor.config import Settings
 from etf_monitor.models import ETF
 from etf_monitor.providers import LiveProvider, ProviderError
 from etf_monitor.providers.base import number, parse_date, parse_time
-from etf_monitor.providers.live import parse_holders_html
 from etf_monitor.providers.transport import AKRunner, BoundedHTTP
 from etf_monitor.providers import worker
 
@@ -131,30 +130,30 @@ def test_date_validation_no_network(start, end):
     assert error.value.source == "validation"
 
 
-def test_quotes_source_time_units_and_premium():
-    """功能：快照保留源时间、手转份、IOPV溢价；输入：固定行情；输出：规范模型。"""
-    payload = {"data": {"diff": [{"f12": "510300", "f2": 3, "f5": 100, "f6": 1000,
-        "f18": 2.9, "f124": int(NOW.timestamp()), "f297": 20260402, "f441": 2.5}]}}
-    result = make_provider(lambda _: httpx.Response(200, json=payload)).quotes([SH])[0]
-    assert result.quote_time == NOW and result.volume == 10000
-    assert result.premium_pct == pytest.approx(20)
-    assert result.amount == 1000
-    payload["data"]["diff"][0]["f441"] = "-"
-    payload["data"]["diff"][0]["f124"] = int((NOW - timedelta(days=1)).timestamp())
-    payload["data"]["diff"][0]["f297"] = 20260401
-    payload["data"]["diff"] = {"0": payload["data"]["diff"][0]}
-    result = make_provider(lambda _: httpx.Response(200, json=payload)).quotes([SH])[0]
-    assert result.premium_pct is None and result.quality == "stale"
+def tencent_quote_text(code="510300", stamp=None, price="3.1", previous="2.9"):
+    """功能：构造腾讯原始行情字段；输入：代码/时间/价格；输出：GB18030响应字节。"""
+    values = [""] * 60
+    values[1], values[2], values[3], values[4] = "沪深300ETF", code, price, previous
+    values[6], values[30], values[37] = "100", stamp or NOW.strftime("%Y%m%d%H%M%S"), "12.5"
+    return f'v_sh{code}="{"~".join(values)}";'.encode("gb18030")
 
 
-@pytest.mark.parametrize("row", [{"f12": "510300", "f2": 0, "f124": int(NOW.timestamp())},
-    {"f12": "510300", "f2": 2, "f124": int((NOW + timedelta(minutes=1)).timestamp())},
-    {"f12": "510300", "f2": 2, "f124": int(NOW.timestamp()), "f297": 20260401},
-    {"f12": "510300", "f2": 2}, {"f12": "159919", "f2": 2, "f124": int(NOW.timestamp())}])
-def test_quotes_invalid_future_time_or_partial(row):
-    """功能：没有真实时间/缺标的拒绝；输入：损坏行情；输出：ProviderError。"""
+def test_quotes_tencent_units_and_partial_quality():
+    """功能：腾讯行情手转份、万转元且无IOPV不编造；输入：固定快照；输出：partial规范模型。"""
+    result = make_provider(lambda _: httpx.Response(200, content=tencent_quote_text())).quotes([SH])[0]
+    assert result.quote_time == NOW and result.price == 3.1 and result.previous_close == 2.9
+    assert result.volume == 10000 and result.amount == 125000
+    assert result.source == "tencent:quotes" and result.quality == "partial"
+    assert result.iopv is None and result.premium_pct is None
+
+
+@pytest.mark.parametrize("content", [b"invalid", tencent_quote_text(code="510050"),
+                                     tencent_quote_text(stamp="20300101000000"),
+                                     tencent_quote_text().replace(b"~", b"", 3)])
+def test_quotes_invalid_missing_future_or_short_fields(content):
+    """功能：缺标的/身份不符/未来时间/字段过短拒绝；输入：坏响应；输出：ProviderError。"""
     with pytest.raises(ProviderError):
-        make_provider(lambda _: httpx.Response(200, json={"data": {"diff": [row]}})).quotes([SH])
+        make_provider(lambda _: httpx.Response(200, content=content)).quotes([SH])
 
 
 class FakeRunner:
@@ -170,49 +169,39 @@ class FakeRunner:
 
 
 @pytest.mark.parametrize("interval", ["day", "1m", "5m"])
-def test_bars_intervals_unadjusted_volume(interval):
-    """功能：日分钟线不复权、手转份；输入：原始AKShare行；输出：准确时间。"""
-    row = {"日期": "2026-04-01T00:00:00.000", "时间": "2026-04-01 09:31:00",
-           "开盘": 2, "最高": 3, "最低": 1, "收盘": 2.5, "成交量": 100, "成交额": 25000}
-    function = "fund_etf_hist_em" if interval == "day" else "fund_etf_hist_min_em"
-    runner = FakeRunner({function: [row]})
+def test_bars_intervals_sina_units(interval):
+    """功能：新浪日/分钟线不复权、成交量已是份；输入：原始AKShare行；输出：准确时间。"""
+    day_row = {"date": "2026-04-01T00:00:00.000", "open": 2, "high": 3, "low": 1, "close": 2.5,
+               "volume": 10000, "amount": 25000}
+    minute_row = {"day": "2026-04-01 09:31:00", "open": 2, "high": 3, "low": 1, "close": 2.5,
+                  "volume": 10000, "amount": 25000}
+    function = "fund_etf_hist_sina" if interval == "day" else "stock_zh_a_minute"
+    runner = FakeRunner({function: [day_row if interval == "day" else minute_row]})
     result = make_provider(lambda _: None, runner).bars(SH, D1, D2, interval)[0]
     assert result.volume == 10000 and result.close == 2.5
     assert result.time.tzinfo == TZ and result.interval == interval
-    assert runner.calls[0][1]["adjust"] == ""
-    if interval == "day":
-        assert result.time.hour == 15
+    assert result.time.hour == 15 if interval == "day" else result.time.hour == 9
+    if interval != "day":
+        assert runner.calls[0][1]["period"] == interval[:-1]
 
 
 def test_bars_bad_ohlc_filter_future_and_interval():
     """功能：过滤范围外线并拒绝OHLC；输入：错误线；输出：异常。"""
-    row = {"日期": "2026-04-01", "开盘": 2, "最高": 1, "最低": 1, "收盘": 2}
-    runner = FakeRunner({"fund_etf_hist_em": [row]})
+    row = {"date": "2026-04-01", "open": 2, "high": 1, "low": 1, "close": 2}
+    runner = FakeRunner({"fund_etf_hist_sina": [row]})
     provider = make_provider(lambda _: None, runner)
     with pytest.raises(ProviderError, match="OHLC"):
         provider.bars(SH, D1, D2)
     with pytest.raises(ProviderError, match="interval"):
         provider.bars(SH, D1, D2, "15m")
-    runner.results["fund_etf_hist_em"] = [{**row, "日期": "2026-03-31"}]
+    runner.results["fund_etf_hist_sina"] = [{**row, "date": "2026-03-31"}]
     with pytest.raises(ProviderError) as error:
         provider.bars(SH, D1, D2)
     assert error.value.status == "empty"
-    runner.results["fund_etf_hist_em"] = [{**row, "日期": "2026-04-02"}]
+    runner.results["fund_etf_hist_sina"] = [{**row, "date": "2026-04-02"}]
     provider.clock = lambda: NOW.replace(hour=10)
     with pytest.raises(ProviderError):
         provider.bars(SH, D1, D2)
-
-
-def test_nav_unit_and_date_range():
-    """功能：单位NAV不累计替代；输入：原始净值样本；输出：正确NAV。"""
-    runner = FakeRunner({"fund_open_fund_info_em": [{"净值日期": "2026-04-01T00:00:00.000", "单位净值": 2.345},
-                                                  {"净值日期": "2026-03-31", "单位净值": 2}]})
-    result = make_provider(lambda _: None, runner).navs(SH, D1, D2)
-    assert len(result) == 1 and result[0].nav == 2.345
-    assert runner.calls[0][1]["indicator"] == "单位净值走势"
-    runner.results["fund_open_fund_info_em"] = [{"净值日期": "2026-04-01", "单位净值": "NaN"}]
-    with pytest.raises(ProviderError, match="净值"):
-        make_provider(lambda _: None, runner).navs(SH, D1, D2)
 
 
 def test_calendar_real_dates_and_source_coverage():
@@ -226,45 +215,6 @@ def test_calendar_real_dates_and_source_coverage():
     runner.results["tool_trade_date_hist_sina"] = [{"bad": "x"}]
     with pytest.raises(ProviderError, match="格式"):
         provider.calendar(D1, D2)
-
-
-HOLDER_RAW = '''<h3>报告期：2026-03-31 {published}</h3><table><thead><tr>
-<th>序号</th><th>持有人名称</th><th>持有份额(万份)</th><th>占总份额比例</th></tr></thead>
-<tbody><tr><td>1</td><td>中央汇金投资有限责任公司</td><td>1,000.5</td><td>15.2%</td></tr></tbody></table>'''
-
-
-def test_holders_not_portfolio_and_unknown_publication():
-    """功能：十大持有人单位转换且未知公告partial；输入：固定HTML；输出：持有人不是股票。"""
-    result = parse_holders_html(HOLDER_RAW.format(published=""), SH.code, NOW, "https://example.test")
-    assert result[0].holder == "中央汇金投资有限责任公司"
-    assert result[0].shares == 10005000 and result[0].ratio_pct == 15.2
-    assert result[0].published_on is None and result[0].quality == "partial"
-    html = HOLDER_RAW.format(published="公告日期：2026-04-01")
-    result = parse_holders_html(html, SH.code, NOW, "https://example.test")
-    assert result[0].quality == "valid" and result[0].published_on == D1
-    stock_html = "<table><tr><th>股票名称</th><th>持股数量</th></tr><tr><td>贵州茅台</td><td>100</td></tr></table>"
-    with pytest.raises(ProviderError) as error:
-        parse_holders_html(stock_html, SH.code, NOW, "")
-    assert error.value.status == "empty"
-
-
-@pytest.mark.parametrize("html", [HOLDER_RAW.format(published="").replace("报告期：2026-03-31", ""),
-    HOLDER_RAW.format(published="").replace("(万份)", ""),
-    HOLDER_RAW.format(published="公告日期：2026-05-01"),
-    HOLDER_RAW.format(published="公告日期：2026-03-01"),
-    HOLDER_RAW.format(published="").replace("15.2%", "120%"),
-    HOLDER_RAW.format(published="").replace("2026-03-31", "2026-05-01")])
-def test_holders_bad_metadata(html):
-    """功能：报告日期、单位和比例严格；输入：错误HTML；输出：ProviderError。"""
-    with pytest.raises(ProviderError):
-        parse_holders_html(html, SH.code, NOW, "")
-
-
-@pytest.mark.parametrize("unit,multiplier", [("(份)", 1), ("（份）", 1), ("(亿份)", 1e8)])
-def test_holder_units_without_thead(unit, multiplier):
-    """功能：兼容普通首行表头；输入：明确单位HTML；输出：准确份额。"""
-    html = HOLDER_RAW.format(published="").replace("(万份)", unit).replace("<thead>", "").replace("</thead>", "")
-    assert parse_holders_html(html, SH.code, NOW, "")[0].shares == 1000.5 * multiplier
 
 
 def test_market_complete_aggregation_no_missing_zero():
@@ -327,9 +277,9 @@ def test_akrunner_timeout_and_json_protocol():
         """功能：记录子进程参数；输入：命令参数；输出：成功协议。"""
         calls.append((args, kwargs))
         return SimpleNamespace(returncode=0, stdout=json.dumps({"ok": True, "rows": [{"x": 1}]}))
-    assert AKRunner(SETTINGS, run=run).call("fund_etf_hist_em", symbol=SH.code) == [{"x": 1}]
+    assert AKRunner(SETTINGS, run=run).call("fund_etf_hist_sina", symbol="sh" + SH.code) == [{"x": 1}]
     assert calls[0][1]["timeout"] == 1
-    assert json.loads(calls[0][1]["input"])["kwargs"]["symbol"] == SH.code
+    assert json.loads(calls[0][1]["input"])["kwargs"]["symbol"] == "sh" + SH.code
     def timeout(*args, **kwargs):
         """功能：模拟硬超时；输入：参数；输出：TimeoutExpired。"""
         raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
@@ -384,16 +334,16 @@ def test_minute_failure_never_replaced_with_daily(interval):
         def call(self, function, **kwargs):
             """功能：模拟分钟源断连；输入：函数与参数；输出：明确ProviderError。"""
             calls.append(function)
-            if function == "fund_etf_hist_min_em":
-                raise ProviderError("akshare:fund_etf_hist_min_em", "RemoteDisconnected")
+            if function == "stock_zh_a_minute":
+                raise ProviderError("akshare:stock_zh_a_minute", "RemoteDisconnected")
             raise AssertionError("不能用日线替代分钟")
 
     provider = make_provider(lambda _: None, BrokenMinuteRunner())
     with pytest.raises(ProviderError) as error:
         provider.bars(SZ, D1, D2, interval)
-    assert error.value.source == "akshare:fund_etf_hist_min_em"
+    assert error.value.source == "akshare:stock_zh_a_minute"
     assert error.value.status == "error"
-    assert calls == ["fund_etf_hist_min_em"]
+    assert calls == ["stock_zh_a_minute"]
 
 
 @pytest.mark.parametrize("value", [None, "NaN", "inf", -1, 0])

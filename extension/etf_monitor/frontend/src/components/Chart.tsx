@@ -2,20 +2,42 @@ import { useEffect, useRef } from 'react';
 import { init, type ECharts, type EChartsOption } from 'echarts';
 import { download, Empty, useToast } from '../ui';
 
-/** 功能：显示独立绘制的 ECharts 并导出 PNG；输入：标题、图形配置、是否有数据；输出：图表面板。 */
-export function Chart({ title, option, hasData, description }: { title: string; option: EChartsOption; hasData: boolean; description?: string }) {
+/** 功能：显示独立绘制的 ECharts 并导出 PNG；输入：标题、图形配置、是否有数据、实例就绪钩子；输出：图表面板。
+
+    配置更新采用 setOption 合并而非销毁重建，保留缩放/平移等交互状态；
+    hasData 切换或组件卸载时才真正释放实例。
+ */
+export function Chart({ title, option, hasData, description, onReady }: { title: string; option: EChartsOption; hasData: boolean; description?: string; onReady?: (chart: ECharts) => void }) {
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<ECharts | null>(null);
+  const observer = useRef<ResizeObserver | null>(null);
   const notify = useToast();
   useEffect(() => {
-    if (!hasData || !container.current) return;
-    const chart = init(container.current, undefined, { renderer: 'canvas' }); instance.current = chart;
-    chart.setOption({ backgroundColor: '#111b2c', textStyle: { color: '#a7b7d0', fontFamily: 'sans-serif' }, animation: false, ...option });
-    const resize = () => chart.resize();
-    const observer = new ResizeObserver(resize); observer.observe(container.current);
-    window.addEventListener('resize', resize);
-    return () => { observer.disconnect(); window.removeEventListener('resize', resize); chart.dispose(); instance.current = null; };
+    if (!hasData) {
+      if (instance.current) { instance.current.dispose(); instance.current = null; }
+      return;
+    }
+    if (!container.current) return;
+    if (!instance.current) {
+      const chart = init(container.current, undefined, { renderer: 'canvas' });
+      instance.current = chart;
+      const resize = () => { instance.current?.resize(); };
+      observer.current = new ResizeObserver(resize);
+      observer.current.observe(container.current);
+      window.addEventListener('resize', resize);
+      onReady?.(chart);
+    }
+    // 合并更新：保留dataZoom缩放与选中等交互状态；series数量变化按索引覆盖。
+    instance.current.setOption({ backgroundColor: '#111b2c', textStyle: { color: '#a7b7d0', fontFamily: 'sans-serif' }, animation: false, ...option });
+    // onReady 仅在实例首次创建时需要，语义为初始化钩子，不纳入依赖以免重复触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [option, hasData]);
+  useEffect(() => () => {
+    observer.current?.disconnect();
+    window.removeEventListener('resize', () => { instance.current?.resize(); });
+    instance.current?.dispose();
+    instance.current = null;
+  }, []);
   /** 功能：导出当前真实图表；输入：无；输出：PNG 下载或失败提示。 */
   const exportPNG = async () => {
     try {

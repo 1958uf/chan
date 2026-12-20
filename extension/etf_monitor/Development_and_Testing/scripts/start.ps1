@@ -6,7 +6,7 @@ param(
     [switch]$Schedule
 )
 $ErrorActionPreference = "Stop"
-$Root = Split-Path $PSScriptRoot -Parent
+$Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Python = Join-Path $Root ".venv/Scripts/python.exe"
 if (-not (Test-Path $Python)) {
     throw "独立虚拟环境尚未建立，请先按README完成安装。启动脚本不会自动安装或改动现有环境。"

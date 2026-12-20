@@ -134,6 +134,16 @@ describe('中文页面与空失败状态', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '取消任务' })).toBeEnabled()); await userEvent.click(screen.getByRole('button', { name: '取消任务' })); expect(cancel).toHaveBeenCalledWith('task-1');
     expect(taskProgress(140)).toBe(100); expect(taskProgress(-5)).toBe(0); expect(taskProgress(NaN)).toBe(0);
   });
+  it('任务错误为对象时安全转文本显示，不因React对象子节点崩溃', async () => {
+    // 回归：live.sqlite 历史任务的 errors 为 {source, exchange, message, start, end} 对象数组。
+    const structured = { ...task, kind: 'shares' as const, status: 'partial',
+      errors: [{ source: 'shares.sh', exchange: 'sh', message: 'sh 2026-10-29~2026-10-30: 窗口交易日缺少2个有效成员日记录', start: '2026-10-29', end: '2026-10-30' }, '纯字符串错误也保留'] };
+    vi.spyOn(api, 'tasks').mockResolvedValue({ items: [structured] }); vi.spyOn(api, 'createTask').mockResolvedValue(task); view(<TasksPage />);
+    expect(await screen.findByText(/窗口交易日缺少2个有效成员日记录/)).toBeVisible();
+    expect(screen.getByText('shares.sh：sh 2026-10-29~2026-10-30: 窗口交易日缺少2个有效成员日记录')).toBeVisible();
+    expect(screen.getByText('纯字符串错误也保留')).toBeVisible();
+    expect(screen.queryByText('页面渲染失败')).not.toBeInTheDocument();
+  });
   it('观察池新增、停用仅传 ETF 契约字段', async () => {
     vi.spyOn(api, 'etfs').mockResolvedValue({ items: [etf] }); const save = vi.spyOn(api, 'saveETF').mockResolvedValue(etf); view(<WatchlistPage />);
     await screen.findByText('沪深300ETF'); await userEvent.click(screen.getByRole('button', { name: '停用' })); await waitFor(() => expect(save).toHaveBeenCalledWith({ ...etf, enabled: false }));
@@ -145,11 +155,11 @@ describe('中文页面与空失败状态', () => {
     await screen.findByLabelText('行情轮询间隔（秒）'); await userEvent.click(screen.getByRole('button', { name: '保存配置' })); await waitFor(() => expect(save).toHaveBeenCalled());
     const body = save.mock.calls[0][0]; expect(body).not.toHaveProperty('token'); expect(body).not.toHaveProperty('data_dir'); expect(body).not.toHaveProperty('mode'); expect(Object.keys(body).sort()).toEqual(['scheduler_enabled', 'quote_interval', 'alert_cooldown_seconds', 'shares_alert_pct'].sort());
   });
-  it('全局演示横幅在每页显示，浏览器导航可恢复', async () => {
+  it('浏览器导航切换页面可恢复', async () => {
     window.location.hash = '/intraday';
     vi.spyOn(api, 'health').mockResolvedValue(health); vi.spyOn(api, 'dashboard').mockResolvedValue(dashboard); vi.spyOn(api, 'etfs').mockResolvedValue({ items: [etf] });
-    render(<App />); expect(await screen.findByText('演示模式 · 固定 seed 样例，不代表真实市场')).toBeVisible();
+    render(<App />);
     const nav = screen.getByRole('navigation', { name: '主导航' }); await userEvent.click(within(nav).getByRole('link', { name: /ETF 检索/ }));
-    expect(await screen.findByRole('heading', { name: 'ETF 检索' })).toBeVisible(); expect(screen.getByTestId('mode-banner')).toHaveTextContent('演示模式');
+    expect(await screen.findByRole('heading', { name: 'ETF 检索' })).toBeVisible();
   });
 });

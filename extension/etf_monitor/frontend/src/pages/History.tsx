@@ -63,7 +63,7 @@ export function HistoryPage() {
   const [draft, setDraft] = useState(filters);
   const groups = useResource(() => api.sharesOverview());
   const effectiveMode = groups.data?.mode === 'live' ? 'live' : 'demo';
-  const maxDate = sharesHistoryMax(effectiveMode, groups.data?.statistics_date || groups.data?.coverage.trade_date || groups.data?.as_of);
+  const maxDate = sharesHistoryMax(effectiveMode, groups.data?.statistics_date || groups.data?.coverage?.trade_date || groups.data?.as_of);
   const queryEnd = filters.end ? [filters.end, maxDate].sort()[0] : effectiveMode === 'demo' ? maxDate : '';
   const resource = useResource(async () => !groups.loading ? ({ ...(await api.sharesHistory({ ...filters, start: filters.start || SHARES_HISTORY_START, end: queryEnd || undefined })), filters: { ...filters, start: filters.start || SHARES_HISTORY_START, end: queryEnd } }) : null, [groups.loading, groups.data?.mode, filters.start, queryEnd, filters.frequency, filters.group, filters.code]);
   const mutation = useMutation(); const notify = useToast();

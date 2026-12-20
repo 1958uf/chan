@@ -28,7 +28,7 @@ class ETFInput(ETF):
 class TaskInput(BaseModel):
     """任务参数：仅接受预定义类别和六位文本代码。"""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["refresh", "backfill", "holders", "market", "calendar", "catalogue", "shares", "shares_history"]
+    kind: Literal["refresh", "backfill", "market", "calendar", "catalogue", "shares", "shares_history", "navs", "index"]
     interval: Literal["day", "1m", "5m"] = "day"
     start: date | None = None
     end: date | None = None

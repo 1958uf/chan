@@ -69,26 +69,30 @@ def get_tradable_stocks():
                       获取失败时返回空 DataFrame
     """
     try:
-        # 获取A股实时行情
-        df = ak.stock_zh_a_spot_em()
+        # 获取A股实时行情（新浪通道；东财 stock_zh_a_spot_em 在本网络环境不可用，已弃用）
+        # 注意：新浪返回的代码带交易所前缀（如 sh600000），正好是缠论 akshare 数据源所需格式
+        df = ak.stock_zh_a_spot()
+
+        # 用去掉前缀的 6 位代码做过滤判断
+        code6 = df['代码'].str[-6:]
 
         # 过滤条件
         # 1. 剔除ST股票（名称包含ST）
         df = df[~df['名称'].str.contains('ST', case=False, na=False)]
 
         # 2. 剔除科创板（688开头）
-        df = df[~df['代码'].str.startswith('688')]
+        df = df[~code6.str.startswith('688')]
 
         # 3. 剔除北交所（8开头，以43、83、87开头的也是北交所）
-        df = df[~df['代码'].str.startswith('8')]
-        df = df[~df['代码'].str.startswith('43')]
+        df = df[~code6.str.startswith('8')]
+        df = df[~code6.str.startswith('43')]
 
         # 4. 剔除B股（200开头深圳B股，900开头上海B股）
-        df = df[~df['代码'].str.startswith('200')]
-        df = df[~df['代码'].str.startswith('900')]
+        df = df[~code6.str.startswith('200')]
+        df = df[~code6.str.startswith('900')]
 
         # 5. 剔除存托凭证CDR（920开头）
-        df = df[~df['代码'].str.startswith('920')]
+        df = df[~code6.str.startswith('920')]
 
         # 6. 剔除停牌股票（成交量为0或涨跌幅为空）
         df = df[df['成交量'] > 0]

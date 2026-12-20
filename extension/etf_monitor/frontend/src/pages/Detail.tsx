@@ -3,7 +3,7 @@ import type { EChartsOption } from 'echarts';
 import { api } from '../api/client';
 import type { HolderRecord, Indicator, Task } from '../api/types';
 import { Chart } from '../components/Chart';
-import { Badge, billion, download, Empty, number, ResourceStatus, time, useMutation, useResource, useToast } from '../ui';
+import { Badge, billion, download, Empty, errorText, number, ResourceStatus, time, useMutation, useResource, useToast } from '../ui';
 
 /** 功能：展示报告期持有人与公告日期；输入：持有人记录；输出：表格或空状态。 */
 export function HolderTable({ items }: { items: HolderRecord[] }) {
@@ -37,7 +37,7 @@ export function MinuteTaskStatus({ task, onFinished }: { task: Task; onFinished:
     else notify(`分钟采集${latest.status === 'failed' ? '失败' : latest.status === 'partial' ? '部分成功' : latest.status === 'empty' ? '无数据' : '已取消'}：${latest.message || '请检查任务与数据源健康'}`, 'error');
     void onFinished();
   }, [latest, notify, onFinished]);
-  return <section className="panel" aria-label="分钟采集任务"><div className="panel-title"><h2>分钟采集任务</h2><a href="#/tasks">查看任务中心</a></div><ResourceStatus resource={resource} />{latest ? <><div className="actions"><Badge value={latest.status} /><span>{latest.interval || task.interval} · {latest.start || task.start} · {latest.id}</span></div><p>{latest.message || '暂无进度说明'}</p>{latest.errors?.map((error, index) => <p className="warn-text" key={index}>{error}</p>)}<p className="muted">任务进入终态后会触发真实详情刷新；部分、失败或空结果不会补画日线作为分钟线。</p></> : !resource.loading && <Empty>当前有界任务列表未返回该任务，状态未知；请到任务中心核验，不能认定采集成功。</Empty>}</section>;
+  return <section className="panel" aria-label="分钟采集任务"><div className="panel-title"><h2>分钟采集任务</h2><a href="#/tasks">查看任务中心</a></div><ResourceStatus resource={resource} />{latest ? <><div className="actions"><Badge value={latest.status} /><span>{latest.interval || task.interval} · {latest.start || task.start} · {latest.id}</span></div><p>{latest.message || '暂无进度说明'}</p>{latest.errors?.map((error, index) => <p className="warn-text" key={index}>{errorText(error)}</p>)}<p className="muted">任务进入终态后会触发真实详情刷新；部分、失败或空结果不会补画日线作为分钟线。</p></> : !resource.loading && <Empty>当前有界任务列表未返回该任务，状态未知；请到任务中心核验，不能认定采集成功。</Empty>}</section>;
 }
 
 /** 功能：展示单只 ETF 行情、日份额、双轴图和报告；输入：代码及返回函数；输出：详情页。 */

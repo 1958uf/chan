@@ -21,7 +21,7 @@ where = ["backend"]
 
 [tool.pytest.ini_options]
 pythonpath = ["backend"]
-testpaths = ["tests"]
+testpaths = ["Development_and_Testing/tests"]
 addopts = "-ra"
 markers = ["live: 有限的公开上游契约验收，默认不执行"]
 

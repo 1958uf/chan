@@ -1,6 +1,6 @@
 import type {
   Analysis, Alert, ApiMode, CatalogueCoverage, CatalogueParams, CatalogueResponse, ClassificationRequest, ClassificationStatus,
-  Dashboard, ETF, ETFDetail, ETFInput, ExportSharesParams, GroupSummary, Health, HistoryItem, HolderRecord, ListResponse,
+  Dashboard, DatabaseRecordsResponse, DatabaseSummary, ETF, ETFDetail, ETFInput, ExportSharesParams, FlowChartResponse, FlowOverviewResponse, FlowTableResponse, GroupSummary, Health, HistoryItem, HolderRecord, ListResponse,
   Quality, Settings, SettingsUpdate, ShareGroupParams, ShareGroupResponse, ShareGroupSummary, ShareItem, SharePeriod,
   SharesCoverage, SharesHistoryItem, SharesHistoryParams, SharesHistoryResponse, SharesHistoryStatusItem, SharesHistoryStatusParams, SharesHistoryStatusResponse, SharesOverview, SharesOverviewParams, Task, TaskRequest,
 } from './types';
@@ -283,6 +283,24 @@ export class ApiClient {
   async detail(code: string): Promise<ETFDetail> {
     const data = await this.request<ETFDetail>(`/etfs/${encodeURIComponent(code)}`);
     return { ...data, analysis: transformAnalysis(data.analysis), shares: data.shares || [], quotes: data.quotes || [], bars: data.bars || [], navs: data.navs || [], holders: data.holders || [] };
+  }
+  /** 功能：读取本地数据库统计；输入：无；输出：各表计数与逐标的覆盖。 */
+  databaseSummary(): Promise<DatabaseSummary> { return this.request('/database/summary'); }
+  /** 功能：分页读取原始份额记录；输入：代码、日期、排序与分页；输出：原始记录列表。 */
+  databaseRecords(params: { code?: string; start?: string; end?: string; order?: 'asc' | 'desc'; limit?: number; offset?: number } = {}): Promise<DatabaseRecordsResponse> {
+    return this.request(`/database/records${query({ limit: 50, order: 'desc', ...params })}`);
+  }
+  /** 功能：读取净流入总览与分组排行；输入：截止日、周期与分类；输出：聚合看板。 */
+  flowOverview(params: { as_of?: string; period?: SharePeriod; asset_class?: string; group?: string } = {}): Promise<FlowOverviewResponse> {
+    return this.request(`/flow/overview${query(params)}`);
+  }
+  /** 功能：读取看盘主副图全量序列；输入：分组与区间；输出：对齐序列。 */
+  flowChart(params: { group?: string; start?: string; end?: string } = {}): Promise<FlowChartResponse> {
+    return this.request(`/flow/chart${query({ group: '全部宽基', ...params })}`);
+  }
+  /** 功能：读取某日组内成员联动大表；输入：分组与目标日；输出：合并行。 */
+  flowTable(params: { group?: string; day?: string } = {}): Promise<FlowTableResponse> {
+    return this.request(`/flow/table${query({ group: '全部宽基', ...params })}`);
   }
   /** 功能：读取历史流量；输入：分组和日期；输出：历史记录。 */
   history(params: { group?: string; start?: string; end?: string } = {}): Promise<ListResponse<HistoryItem>> { return this.request(`/history${query(params)}`); }

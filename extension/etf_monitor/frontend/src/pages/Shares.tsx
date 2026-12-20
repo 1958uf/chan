@@ -54,7 +54,7 @@ export function DashboardPage({ onDetail }: { onDetail: (code: string) => void }
   const groupChoices = [...new Set([...(data?.groups.map(item => item.group) || []), ...(group ? [group] : [])])];
   const groups = data?.groups || [];
   // 新接口区分请求截止日与共同已发布统计日，保留旧样本兼容但不混合不同日期。
-  const date = data?.statistics_date !== undefined ? data.statistics_date : data?.coverage.trade_date ?? data?.as_of;
+  const date = data?.statistics_date !== undefined ? data.statistics_date : data?.coverage?.trade_date ?? data?.as_of;
   // 仅候选分组没有已确认成员，不参与首页合计；候选仍保留在分组明细与覆盖说明中。
   const confirmedGroups = groups.filter(item => item.total_count != null && item.total_count > 0);
   const items = useMemo(() => rankShares(data?.items || [], ranking), [data, ranking]);

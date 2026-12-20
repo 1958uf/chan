@@ -20,22 +20,26 @@
     - ADR > 1 近 N 日上涨家数占优；< 1 下跌家数占优
       （>1.5 超买 / <0.5 超卖为传统经验参考，A 股不能硬套）
 
+统计口径（重要）：
+    ADL/ADR 经典口径统计【全市场可交易个股】（沪深 A 股 + 北交所，
+    共约 5500+ 只），完全不看成交量——只回答"多少只股票在涨、
+    多少只在跌"，专门监测参与上涨的股票队伍规模有没有跟上指数。
+    涨跌家数序列由全市场股票池统一计算，所有指数共用同一份数据；
+    指数只提供自身的收盘价序列，用于与 ADL 对比看背离。
+
 说明：
-    - ADL/ADR 只统计涨跌家数，完全不看成交量，专门监测"参与上涨的
-      股票队伍规模"有没有跟上指数，不受个股成交大小影响；
     - ADL 是累加值，绝对水平取决于统计窗口起点，没有固定超买超卖阈值，
       只看趋势方向和与指数的同步性；本工具从"历史交易日数"窗口首日起累计；
     - 平盘（涨跌幅为 0）与停牌个股不计入上涨、下跌；
     - 大量一字涨停/一字跌停会令涨跌家数失真，工具统计一字板数量并提示。
 
-数据来源（均为公开行情接口，仅供个人研究参考）：
-    1. 指数/个股日K线（前复权，用于计算涨跌幅）：腾讯行情接口
-    2. 中证系指数成分股（如科创50、中证500）：中证指数官网 xls 文件
-    3. 国证系指数成分股（如创业板指、深证成指）：国证指数官网 xlsx 文件
-    4. 市场板块全量股票列表（如上证指数=全部沪A股）：腾讯行情排行榜接口
-
-使用方式：首次运行批量拉取成分股日K线并缓存到本地 cache 目录，
-之后每日增量更新（当日收盘后同步过一次即自动跳过联网）。
+数据来源（公开行情接口，仅供个人研究参考）：
+    1. 全市场股票列表与个股/指数日K线（前复权，含当日盘中实时）：
+       腾讯行情接口（腾讯自选股/腾讯财经网页同款服务，无需登录、无验证码，
+       支持沪/深/京三市，实测无批量限流）；
+    2. 个股历史K线无现成的"全市场涨跌家数"汇总接口，任何数据源都需
+       逐股统计后按日汇总，因此首次运行批量拉取并缓存到本地 cache 目录，
+       之后每日增量更新（收盘后同步过一次即自动跳过联网）。
 """
 
 import json
@@ -44,12 +48,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-from io import BytesIO
 from pathlib import Path
 
 import httpx
-import xlrd
-from openpyxl import load_workbook
 
 # ----------------------------- 路径与常量 -----------------------------
 
@@ -63,13 +64,6 @@ QQ_KLINE_URL = (
 )
 # 腾讯行情：排行榜（用于枚举全市场股票列表，分页每页200只）
 QQ_BOARD_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
-# 中证指数官网：成分股 xls（如科创50、中证500）
-CSINDEX_CONS_URL = (
-    "https://oss-ch.csindex.com.cn/static/"
-    "html/csindex/public/uploads/file/autofile/cons/{code}cons.xls"
-)
-# 国证指数官网：成分股 xlsx（如创业板指、深证成指）
-CNINDEX_CONS_URL = "https://www.cnindex.com.cn/sample-detail/download-history"
 
 # 收盘后K线即定型；15:05 之后视为当日数据已最终
 MARKET_CLOSE_TIME = "15:05"
@@ -87,7 +81,8 @@ ADR_BANDS = [
 IDX_NEW_EXTREME_EPS = 0.001  # 指数后段高/低点需超过前段 0.1% 才算有效刷新
 ADL_FAIL_EPS = 0.005  # ADL 需落后前段对应值 0.5% 以上才算"未跟上"
 
-# 一字板判定：全天最高价=最低价且涨跌幅绝对值达到该阈值（覆盖 ST 5% 及以上板）
+# 一字板判定：全天最高价=最低价且涨跌幅绝对值达到该阈值
+# （4.8% 覆盖 ST 5% / 主板 10% / 双创 20% / 北交所 30% 全部板别）
 LIMIT_ONLY_MOVE_EPS = 4.8
 
 # 一字板失真提示阈值：一字板家数占当日有效个股比例超过该值时告警
@@ -140,10 +135,15 @@ def parse_float(text):
 def to_symbol(code):
     """功能：把6位股票代码转换为腾讯行情代码（带交易所前缀）。
     输入：6位股票代码。
-    输出：如 600519 -> "sh600519"，300750 -> "sz300750"。
-    规则：6/9 开头为沪市，其余（0/3开头）为深市。仅用于股票。
+    输出：如 600519 -> "sh600519"，300750 -> "sz300750"，920002 -> "bj920002"。
+    规则：92/83/87/43 开头为北交所；6 开头为沪市；0/3 开头为深市；
+          9 开头其余（900xxx 沪B）按沪市处理（A 股池中一般不出现）。
     """
-    return ("sh" if code[0] in ("6", "9") else "sz") + code
+    if code.startswith(("92", "83", "87", "43")):
+        return "bj" + code
+    if code[0] in ("6", "9"):
+        return "sh" + code
+    return "sz" + code
 
 
 def to_index_symbol(code):
@@ -232,7 +232,7 @@ class Fetcher:
 
 def fetch_kline(fetcher, symbol, count):
     """功能：取证券（股票或指数）最近 N 根前复权日K线。
-    输入：带交易所前缀的行情代码（如 "sh600519"）、K线根数。
+    输入：带交易所前缀的行情代码（如 "sh600519"/"bj920002"）、K线根数。
     输出：[(日期, 收盘价, 最高价, 最低价, 成交量手, 涨跌幅%)] 列表，按日期升序；
           首根无前收盘无法算涨跌幅，已剔除；失败抛异常。
     说明：前复权口径下相邻收盘价之比即真实日涨跌幅，可正确处理除权除息；
@@ -264,9 +264,11 @@ def fetch_kline(fetcher, symbol, count):
 
 def fetch_board_codes(fetcher, board_code, exchange_prefixes, code_prefixes=None):
     """功能：从腾讯排行榜分页枚举市场板块的全部股票代码。
-    输入：板块代码（如 "aStock" 全部A股）、交易所前缀列表（如 ["sh"]）、
-          可选的6位代码前缀过滤（如 ["600","601","603","605","688","689"]）。
-    输出：6位股票代码排序列表。
+    输入：板块代码（"aStock"=全部A股）、交易所前缀列表（如 ["sh","sz","bj"]）、
+          可选的6位代码前缀过滤。
+    输出：6位股票代码排序列表（如 ["000001",...,"920002"]）。
+    说明：aStock 板块按前缀过滤后即得到全市场 A 股（沪深+北交所，
+          约 5500+ 只，与行情软件显示的全市场涨跌家数口径一致）。
     """
     codes = []
     offset, total = 0, None
@@ -285,7 +287,7 @@ def fetch_board_codes(fetcher, board_code, exchange_prefixes, code_prefixes=None
             break
         for item in rank_list:
             full_code = str(item.get("code") or "")
-            # code 形如 "sh600000"，先按交易所前缀过滤
+            # code 形如 "sh600000"/"bj920002"，先按交易所前缀过滤
             if not any(full_code.startswith(prefix) for prefix in exchange_prefixes):
                 continue
             digit = full_code[2:]
@@ -296,43 +298,6 @@ def fetch_board_codes(fetcher, board_code, exchange_prefixes, code_prefixes=None
             codes.append(digit)
         total = data.get("total", 0)
         offset += 200
-    return sorted(set(codes))
-
-
-def fetch_csindex_cons(fetcher, index_code):
-    """功能：取中证指数官网的成分股代码（科创50、中证500等）。
-    输入：6位指数代码（如 000688）。
-    输出：6位股票代码列表。
-    """
-    url = CSINDEX_CONS_URL.format(code=index_code)
-    content = fetcher.get(url).content
-    sheet = xlrd.open_workbook(file_contents=content).sheet_by_index(0)
-    # 表头为：日期、指数代码、指数名称、英文名、品种代码、品种名称……
-    codes = []
-    for row_index in range(1, sheet.nrows):
-        cell = sheet.cell_value(row_index, 4)  # 第5列：品种代码
-        code = str(cell).split(".")[0].zfill(6)
-        if code.isdigit():
-            codes.append(code)
-    return sorted(set(codes))
-
-
-def fetch_cnindex_cons(fetcher, index_code):
-    """功能：取国证指数官网的成分股代码（创业板指、深证成指等）。
-    输入：6位指数代码（如 399006）。
-    输出：6位股票代码列表。
-    """
-    response = fetcher.get(CNINDEX_CONS_URL, params={"indexcode": index_code})
-    # 该文件的 dimensions 元数据不规范，read_only 模式会读出行错位，需完整加载
-    sheet = load_workbook(BytesIO(response.content)).worksheets[0]
-    codes = []
-    for row_index, row in enumerate(sheet.iter_rows(values_only=True)):
-        if row_index == 0:
-            continue  # 跳过表头
-        code = str(row[1]) if len(row) > 1 and row[1] else ""  # 第2列：样本代码
-        code = code.split(".")[0].zfill(6)
-        if code.isdigit():
-            codes.append(code)
     return sorted(set(codes))
 
 
@@ -357,75 +322,71 @@ def write_json(path, payload):
     tmp_path.replace(path)
 
 
-# ----------------------------- 指数数据装配 -----------------------------
+# ----------------------------- 全市场股票池 -----------------------------
 
 
-class IndexData:
-    """单个指数的成分、行情缓存与每日涨跌家数装配。"""
+class MarketPool:
+    """全市场股票池：股票列表、行情缓存与每日涨跌家数汇总（所有指数共用）。
 
-    def __init__(self, fetcher, cfg, index_cfg):
-        """功能：初始化；输入：Fetcher、全局配置、指数配置；输出：实例。"""
+    设计说明：ADL 的涨跌家数统计对象是【全市场可交易个股】，与具体对比的
+    指数无关，因此股票池独立于指数存在——池加载/更新一次，切换指数时
+    直接复用，不再重复拉取几千只股票。
+    """
+
+    def __init__(self, fetcher, cfg):
+        """功能：初始化；输入：Fetcher、全局配置（含"股票池"配置节）；输出：实例。"""
         self.fetcher = fetcher
         self.cfg = cfg
-        self.index_cfg = index_cfg
-        self.key = index_cfg["代码"]
-        self.hist_dir = CACHE_DIR / ("hist_%s" % self.key)
-        self.cons_path = CACHE_DIR / ("cons_%s.json" % self.key)
-        self.meta_path = self.hist_dir / "meta.json"
+        pool_cfg = cfg.get("股票池") or {}
+        self.name = pool_cfg.get("名称", "全市场")
+        self.board_code = pool_cfg.get("板块代码", "aStock")
+        self.exchange_prefixes = pool_cfg.get("交易所前缀", ["sh", "sz", "bj"])
+        self.code_prefixes = pool_cfg.get("代码前缀")  # 可选过滤，默认不过滤
+        # 缓存目录：cache/pool_<名称拼音或指定键>/，避免不同池配置互相覆盖
+        pool_key = pool_cfg.get("缓存键", "market")
+        pool_dir = CACHE_DIR / ("pool_%s" % pool_key)
+        self.cons_path = pool_dir / "cons.json"
+        self.hist_dir = pool_dir / "hist"
+        self.meta_path = pool_dir / "meta.json"
         # 单次请求的K线根数：覆盖历史窗口并留余量（腾讯单次上限约400根）
         self.kline_count = min(400, int(cfg.get("历史交易日数", 120)) + 60)
         # 运行期数据
-        self.calendar = []      # 交易日列表（升序）
-        self.index_rows = []    # [(日期, 收盘, 最高, 最低, 成交量, 涨跌幅)]
-        self.stocks = {}        # {代码: {日期: [收盘, 最高, 最低, 成交量, 涨跌幅]}}
-        self.days = []          # 每日汇总（涨跌家数、一字板数量等）
-        self.constituents = []
+        self.codes = []        # 池内全部股票代码
+        self.stocks = {}       # {代码: {日期: [收盘, 最高, 最低, 成交量, 涨跌幅]}}
+        self.days = []         # 每日汇总（涨跌家数、一字板数量等，所有指数共用）
 
-    # ---- 成分股 ----
+    # ---- 股票列表 ----
 
-    def load_constituents(self, force=False):
-        """功能：获取指数成分股代码，带缓存（成分股按月调整，缓存数天后刷新）。
+    def load_pool_codes(self, force=False):
+        """功能：获取池内全部股票代码，带缓存（新股上市/退市按周变化）。
         输入：force=True 时强制重新下载。
-        输出：成分股代码列表；下载失败时回退使用过期缓存。
+        输出：股票代码列表；下载失败时回退使用过期缓存。
         """
         cached = read_json(self.cons_path)
-        ttl_days = int(self.cfg.get("成分股缓存天数", 7))
+        ttl_days = int(self.cfg.get("股票列表缓存天数", 7))
         if (
             not force
             and cached
             and cached.get("代码")
             and (datetime.now() - datetime.strptime(cached["日期"], "%Y-%m-%d")).days < ttl_days
         ):
-            self.constituents = cached["代码"]
-            return self.constituents
-
-        itype = self.index_cfg.get("类型")
+            self.codes = cached["代码"]
+            return self.codes
         try:
-            if itype == "中证成分":
-                codes = fetch_csindex_cons(self.fetcher, self.index_cfg["指数代码"])
-            elif itype == "国证成分":
-                codes = fetch_cnindex_cons(self.fetcher, self.index_cfg["指数代码"])
-            elif itype == "市场板块":
-                codes = fetch_board_codes(
-                    self.fetcher,
-                    self.index_cfg["板块代码"],
-                    self.index_cfg["交易所前缀"],
-                    self.index_cfg.get("代码前缀"),
-                )
-            else:
-                raise RuntimeError("未知指数类型：%s" % itype)
+            codes = fetch_board_codes(
+                self.fetcher, self.board_code, self.exchange_prefixes, self.code_prefixes
+            )
         except Exception as exc:
             # 网络失败但有旧缓存时降级使用旧名单，保证工具可用
             if cached and cached.get("代码"):
-                print("[提示] 成分股下载失败（%s），使用 %s 的缓存名单" % (exc, cached["日期"]))
-                self.constituents = cached["代码"]
-                return self.constituents
+                print("[提示] 股票列表下载失败（%s），使用 %s 的缓存名单" % (exc, cached["日期"]))
+                self.codes = cached["代码"]
+                return self.codes
             raise
-
         if not codes:
-            raise RuntimeError("成分股列表为空")
+            raise RuntimeError("股票列表为空")
         write_json(self.cons_path, {"日期": datetime.now().strftime("%Y-%m-%d"), "代码": codes})
-        self.constituents = codes
+        self.codes = codes
         return codes
 
     # ---- 个股行情缓存 ----
@@ -476,21 +437,28 @@ class IndexData:
         return data
 
     def update_stocks(self, force=False):
-        """功能：批量更新全部成分股行情缓存（并发+进度显示+失败串行补拉）。
+        """功能：批量更新池内全部股票行情缓存（并发+进度显示+失败串行补拉）。
         输入：force=True 时无视当日已同步标记强制刷新。
         输出：无（结果写入 self.stocks）。
         """
         if not force and not self._need_refresh():
             # 直接读本地缓存（当日已同步过）
             self.stocks = {}
-            for code in self.constituents:
+            for code in self.codes:
                 data = read_json(self._stock_path(code), default={})
                 if data:
                     self.stocks[code] = data
             return
 
-        last_date = self.calendar[-1]
-        todo = list(self.constituents)
+        # 交易日历：取池内缓存数据的日期并集（首次无缓存时用当前日期兜底）
+        all_dates = set()
+        for code in self.codes:
+            cached = read_json(self._stock_path(code), default={})
+            if cached:
+                all_dates.update(cached.keys())
+        last_date = max(all_dates) if all_dates else datetime.now().strftime("%Y-%m-%d")
+
+        todo = list(self.codes)
         workers = max(1, int(self.cfg.get("并发请求数", 6)))
         lock = threading.Lock()
         done_count = [0]
@@ -505,7 +473,7 @@ class IndexData:
                     failed.append(code)
                 return None
 
-        print("正在更新 %d 只成分股行情（首次运行较慢，请耐心等待）…" % len(todo))
+        print("正在更新 %s（%d 只股票，首次运行较慢，请耐心等待）…" % (self.name, len(todo)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(worker, code) for code in todo]
             for future in as_completed(futures):
@@ -514,7 +482,7 @@ class IndexData:
                     self.stocks[result[0]] = result[1]
                 with lock:
                     done_count[0] += 1
-                    if done_count[0] % 50 == 0 or done_count[0] == len(todo):
+                    if done_count[0] % 200 == 0 or done_count[0] == len(todo):
                         print(
                             "\r  进度：%d/%d" % (done_count[0], len(todo)),
                             end="",
@@ -531,28 +499,31 @@ class IndexData:
                 except Exception:
                     still_failed.append(code)
             if still_failed:
-                print("[提示] %d 只股票补拉仍失败（停牌或网络原因），已跳过" % len(still_failed))
+                print("[提示] %d 只股票补拉仍失败（退市/长期停牌或网络原因），已跳过" % len(still_failed))
         write_json(
             self.meta_path,
             {"last_sync": datetime.now().strftime("%Y-%m-%d %H:%M")},
         )
 
-    # ---- 汇总每日涨跌家数 ----
+    # ---- 每日涨跌家数汇总 ----
 
     def compute_days(self):
-        """功能：按交易日汇总上涨/下跌/平盘家数与一字板数量。
-        输入：self.calendar / self.index_rows / self.stocks。
-        输出：self.days = [{日期, 指数收盘, 指数涨跌, 上涨家数, 下跌家数,
-                          平盘家数, 有效家数, 一字涨停, 一字跌停}]，按日期升序。
+        """功能：按交易日汇总全市场上涨/下跌/平盘家数与一字板数量。
+        输入：self.stocks。
+        输出：self.days = [{日期, 上涨家数, 下跌家数, 平盘家数, 有效家数,
+                          一字涨停, 一字跌停}]，按日期升序。
         说明：涨跌判定用前复权收盘价对前收盘；平盘与缺数据不计入涨跌；
-              ADL/ADR 经典口径只看家数不看成交量；
               一字板=全天最高价=最低价且涨跌幅绝对值≥4.8%（近似口径，
-              用于评估涨跌家数是否失真，不追求精确）。
+              覆盖 ST 5%/主板 10%/双创 20%/北交所 30% 板别，用于评估
+              涨跌家数是否失真，不追求精确）。
+              交易日历为池内全部股票K线日期的并集。
         """
-        # fetch_kline 返回 (日期, 收盘, 最高, 最低, 成交量, 涨跌幅) 六元组
-        index_by_date = {row[0]: (row[1], row[5]) for row in self.index_rows}
         keep = int(self.cfg.get("历史交易日数", 120))
-        dates = self.calendar[-keep:]
+        # 收集日期并集并取最近 keep 个交易日
+        all_dates = set()
+        for rows in self.stocks.values():
+            all_dates.update(rows.keys())
+        dates = sorted(all_dates)[-keep:]
         self.days = []
         for date in dates:
             up_cnt = down_cnt = flat_cnt = limit_up = limit_down = 0
@@ -572,12 +543,9 @@ class IndexData:
                         limit_down += 1
                 else:
                     flat_cnt += 1
-            close, pct = index_by_date.get(date, (None, None))
             self.days.append(
                 {
                     "日期": date,
-                    "指数收盘": close,
-                    "指数涨跌": pct,
                     "上涨家数": up_cnt,
                     "下跌家数": down_cnt,
                     "平盘家数": flat_cnt,
@@ -590,21 +558,25 @@ class IndexData:
     # ---- 总入口 ----
 
     def load(self, force=False):
-        """功能：加载/刷新指数全部数据（日历、成分、行情、每日汇总）。
+        """功能：加载/刷新股票池全部数据（列表、行情、每日汇总）。
         输入：force=True 强制联网刷新。
         输出：无（结果保存在实例属性中）；失败抛异常。
+        说明：池只加载一次，所有指数共用；切换指数不再触发本方法。
         """
-        self.index_rows = fetch_kline(
-            self.fetcher,
-            to_index_symbol(self.index_cfg["指数代码"]),
-            self.kline_count,
-        )
-        if not self.index_rows:
-            raise RuntimeError("指数日K线返回为空：%s" % self.index_cfg["指数代码"])
-        self.calendar = [row[0] for row in self.index_rows]
-        self.load_constituents(force=force)
+        self.load_pool_codes(force=force)
         self.update_stocks(force=force)
         self.compute_days()
+
+
+def fetch_index_rows(fetcher, index_code, count):
+    """功能：拉取指数日K线（一次请求，轻量）。
+    输入：6位指数代码（如 "000001"）、K线根数。
+    输出：[(日期, 收盘价, 涨跌幅%)] 列表，按日期升序；失败抛异常。
+    说明：指数只提供自身收盘序列，用于与全市场 ADL 对比看背离；
+          涨跌家数由 MarketPool 统一提供，与指数无关。
+    """
+    rows = fetch_kline(fetcher, to_index_symbol(index_code), count)
+    return [(date, close, pct) for date, close, _, _, _, pct in rows]
 
 
 # ----------------------------- 指标计算（纯函数） -----------------------------
@@ -657,7 +629,7 @@ def decorate_days(days, adl_ma_window, sub_window):
 
 def detect_divergence(days, lookback):
     """功能：检测指数与 ADL 的高点/低点背离（顶背离=诱多风险，底背离=杀跌衰竭）。
-    输入：days（已含 ADL 键，按日期升序）、背离观察窗口交易日数。
+    输入：days（已含 ADL 与指数收盘键，按日期升序）、背离观察窗口交易日数。
     输出：检测结果字典；有效数据不足时返回 None。
     方法：把窗口等分为前后两段，比较两段的指数高（低）点及对应日期的 ADL：
           后段指数高点有效创新高而 ADL 反而更低 → 顶背离；
@@ -666,7 +638,7 @@ def detect_divergence(days, lookback):
     """
     window = [
         day for day in days[-lookback:]
-        if day.get("ADL") is not None and day["指数收盘"] is not None
+        if day.get("ADL") is not None and day.get("指数收盘") is not None
     ]
     if len(window) < 12:
         return None
@@ -728,11 +700,12 @@ def format_signed(value):
 
 def render(app):
     """功能：渲染当前状态的完整界面（概览、背离检查、明细表、命令提示）。
-    输入：App 实例（含配置、当前指数数据、各周期参数）。
+    输入：App 实例（含股票池、当前指数K线、各周期参数）。
     输出：无（直接打印到控制台）。
     """
     index_cfg = app.current["cfg"]
-    data = app.current["data"]
+    index_rows = app.current["rows"]
+    pool = app.pool
     cfg = app.cfg
     ma_window = app.adl_ma_window
     sub_window = app.sub_window
@@ -744,16 +717,22 @@ def render(app):
     print(bar)
     print("  腾落线 ADL / 涨跌比率 ADR 观察器        数据仅供参考，不构成投资建议")
     print(
-        "  指数：%s (%s)    ADL均线：MA%d    ADR/OBOS周期：N=%d    背离窗口：%d日"
+        "  对比指数：%s (%s)    ADL均线：MA%d    ADR/OBOS周期：N=%d    背离窗口：%d日"
         % (index_cfg["名称"], index_cfg["代码"], ma_window, sub_window, lookback)
     )
-    if not data.days:
-        print("[错误] 暂无数据")
+    if not pool.days:
+        print("[错误] 股票池暂无数据")
         return
 
-    # 指标计算（每次渲染按当前周期参数现算，交互改周期即时生效）
-    decorate_days(data.days, ma_window, sub_window)
-    last_day = data.days[-1]
+    # 广度指标计算（与指数无关，每次渲染按当前周期参数现算）
+    decorate_days(pool.days, ma_window, sub_window)
+    # 把当前指数的收盘/涨跌按日期合并进每日数据（切换指数时覆盖）
+    index_map = {row[0]: (row[1], row[2]) for row in index_rows}
+    for day in pool.days:
+        close, pct = index_map.get(day["日期"], (None, None))
+        day["指数收盘"] = close
+        day["指数涨跌"] = pct
+    last_day = pool.days[-1]
 
     # 盘中提示：数据日为今日且当前处于交易时段，说明是实时未定型数据
     now = datetime.now()
@@ -764,11 +743,12 @@ def render(app):
         is_trading_time and last_day["日期"] == now.strftime("%Y-%m-%d")
     ) else ""
     print(
-        "  数据日期：%s%s    成分股：%d 只    指数：%s%s"
+        "  数据日期：%s%s    股票池：%s（%d 只）    指数：%s%s"
         % (
             last_day["日期"],
             intraday_mark,
-            len(data.constituents),
+            pool.name,
+            len(pool.codes),
             "%.2f" % last_day["指数收盘"] if last_day["指数收盘"] is not None else "--",
             (" (%+.2f%%)" % last_day["指数涨跌"]) if last_day["指数涨跌"] is not None else "",
         )
@@ -807,7 +787,7 @@ def render(app):
     print(bar)
 
     # 背离检查（ADL 的核心用法：与指数对比看背离）
-    result = detect_divergence(data.days, lookback)
+    result = detect_divergence(pool.days, lookback)
     if result is None:
         print("  背离检查：历史数据不足（至少需要 12 个有效交易日）")
     else:
@@ -838,7 +818,7 @@ def render(app):
     print(bar)
 
     # 明细表（单日涨跌比波动大，只在概览行显示，不占表格列）
-    show_days = data.days[-int(cfg.get("显示天数", 15)):]
+    show_days = pool.days[-int(cfg.get("显示天数", 15)):]
     header = (
         "  日期         指数收盘   涨跌%%   上涨   下跌     ADL   MA%-4d ADR%-4d OBOS%-5d 广度信号"
         % (ma_window, sub_window, sub_window)
@@ -887,23 +867,27 @@ def print_help(app):
     print("  n 14       修改 ADR / OBOS 周期（如 n 10 / n 14）")
     print("  m 20       修改 ADL 均线周期（如 m 5 / m 20）")
     print("  v 90       修改背离观察窗口（交易日数，如 v 60 / v 90）")
-    print("  数字       按序号切换指数（如下）")
-    print("  指数代码   输入代码切换指数（如 sh000688）")
+    print("  数字       按序号切换对比指数（涨跌家数不变，秒切）")
+    print("  指数代码   输入代码切换对比指数（如 sh000688）")
     print("  d 20       修改显示天数（如 d 20）")
     print("  r          强制联网刷新（忽略当日缓存）")
     print("  q          退出")
     print()
-    print("已配置指数：")
+    print("已配置指数（涨跌家数均为全市场口径，切换指数只换对比基准）：")
     for i, item in enumerate(app.index_list, 1):
         mark = " <-当前" if item["代码"] == app.current_key else ""
-        print("  %d. %s (%s) [%s]%s" % (i, item["名称"], item["代码"], item["类型"], mark))
+        print("  %d. %s (%s)%s" % (i, item["名称"], item["代码"], mark))
 
 
 # ----------------------------- 主程序 -----------------------------
 
 
 class App:
-    """交互式主程序：管理配置、指数切换、周期参数与输入循环。"""
+    """交互式主程序：管理全市场股票池、对比指数切换与输入循环。
+
+    设计说明：股票池（涨跌家数来源）在启动时加载一次并全程复用；
+    每个指数只是一条轻量K线序列（一次请求），切换指数秒级完成。
+    """
 
     def __init__(self):
         """功能：加载配置并初始化状态；输入：无；输出：App 实例。"""
@@ -920,38 +904,67 @@ class App:
         self.adl_ma_window = int(self.cfg.get("默认ADL均线周期", 10))
         self.sub_window = int(self.cfg.get("默认ADR周期", 10))
         self.divergence_lookback = int(self.cfg.get("默认背离窗口", 60))
-        self.current = {"cfg": None, "data": None}
+        # 当前指数状态：{"cfg": 指数配置, "rows": [(日期, 收盘, 涨跌幅)]}
+        self.current = {"cfg": None, "rows": []}
         self.fetcher = Fetcher()
+        self.pool = MarketPool(self.fetcher, self.cfg)
 
-    def switch_index(self, key):
-        """功能：切换并加载指定指数；输入：指数代码；输出：成功与否。"""
+    def _load_pool(self, force=False):
+        """功能：加载/刷新全市场股票池（一次，所有指数共用）。
+        输入：force=True 强制联网刷新。
+        输出：成功与否（失败时打印提示）。
+        """
+        try:
+            self.pool.load(force=force)
+            return True
+        except Exception as exc:
+            print("[错误] 股票池加载失败：%s" % exc)
+            print("       请检查网络后重试（输入 r 强制刷新），或输入 q 退出。")
+            return False
+
+    def _load_index(self, key):
+        """功能：拉取指定指数K线并渲染界面（轻量，一次请求）。
+        输入：指数代码（如 "sh000001"）。
+        输出：成功与否；失败时保留原指数不变。
+        """
         cfg = self.index_map.get(key)
         if cfg is None:
             return False
+        print("[切换] 对比指数：%s (%s)…" % (cfg["名称"], cfg["代码"]))
+        try:
+            rows = fetch_index_rows(
+                self.fetcher,
+                cfg["指数代码"],
+                min(400, int(self.cfg.get("历史交易日数", 120)) + 60),
+            )
+        except Exception as exc:
+            print("[错误] 指数K线获取失败：%s" % exc)
+            return False
+        if not rows:
+            print("[错误] 指数K线返回为空：%s" % cfg["指数代码"])
+            return False
         self.current_key = key
-        self._load_current()
+        self.current = {"cfg": cfg, "rows": rows}
+        render(self)
         return True
 
-    def _load_current(self, force=False):
-        """功能：加载当前指数数据并渲染界面。
-        输入：force=True 时强制联网刷新。
-        输出：无。
-        """
-        cfg = self.index_map[self.current_key]
-        print("[加载] %s (%s)…" % (cfg["名称"], cfg["代码"]))
-        data = IndexData(self.fetcher, self.cfg, cfg)
-        try:
-            data.load(force=force)
-        except Exception as exc:
-            print("[错误] 数据加载失败：%s" % exc)
-            print("       请检查网络后重试（输入 r 强制刷新），或输入 q 退出。")
-            return
-        self.current = {"cfg": cfg, "data": data}
-        render(self)
+    def switch_index(self, key):
+        """功能：切换对比指数；输入：指数代码；输出：成功与否。"""
+        if not self.pool.days:
+            print("[提示] 股票池尚未就绪")
+            return False
+        return self._load_index(key)
 
     def run(self):
         """功能：主输入循环；输入：无；输出：无（Ctrl+C 或 q 退出）。"""
-        self._load_current()
+        # 启动流程：先加载全市场股票池（一次），再加载默认指数并渲染
+        if not self._load_pool():
+            return
+        if not self._load_index(self.current_key):
+            # 默认指数失败时尝试列表中下一个
+            for item in self.index_list:
+                if item["代码"] != self.current_key and self._load_index(item["代码"]):
+                    break
         while True:
             try:
                 # lstrip 去除管道输入可能携带的 BOM 字符（交互输入不会有）
@@ -960,7 +973,7 @@ class App:
                 print("\n再见！")
                 break
             if not raw:
-                if self.current["data"]:
+                if self.current["rows"]:
                     render(self)
                 continue
             parts = raw.split()
@@ -978,7 +991,7 @@ class App:
                         print("[提示] ADR/OBOS 周期已改为 %d" % self.sub_window)
                     except ValueError:
                         print("[提示] 周期格式不正确，示例：n 10")
-                if self.current["data"]:
+                if self.current["rows"]:
                     render(self)
             elif cmd == "m":
                 # ADL 均线周期
@@ -988,7 +1001,7 @@ class App:
                         print("[提示] ADL 均线周期已改为 %d" % self.adl_ma_window)
                     except ValueError:
                         print("[提示] 周期格式不正确，示例：m 10")
-                if self.current["data"]:
+                if self.current["rows"]:
                     render(self)
             elif cmd == "v":
                 # 背离观察窗口
@@ -998,7 +1011,7 @@ class App:
                         print("[提示] 背离观察窗口已改为 %d 日" % self.divergence_lookback)
                     except ValueError:
                         print("[提示] 窗口格式不正确，示例：v 60")
-                if self.current["data"]:
+                if self.current["rows"]:
                     render(self)
             elif cmd == "d":
                 if len(parts) > 1:
@@ -1008,10 +1021,12 @@ class App:
                         print("[提示] 显示天数已改为 %d" % days)
                     except ValueError:
                         print("[提示] 天数格式不正确，示例：d 20")
-                if self.current["data"]:
+                if self.current["rows"]:
                     render(self)
             elif cmd == "r":
-                self._load_current(force=True)
+                # 强制刷新：股票池 + 当前指数
+                if self._load_pool(force=True):
+                    self._load_index(self.current_key)
             elif cmd.isdigit():
                 # 数字按序号切换指数
                 index_num = int(cmd)

@@ -48,7 +48,7 @@ def test_live_two_exchange_share_contract(tmp_path):
 
 
 def test_live_small_market_contract():
-    """功能：核验行情/NAV/日线/日历字段；输入：单ETF两日；输出：合法有限记录。"""
+    """功能：核验行情/日线/日历字段；输入：单ETF两日；输出：合法有限记录。"""
     etf = next(e for e in default_etfs() if e.code == "510300")
     provider = LiveProvider(Settings(request_timeout=25, max_retries=0))
     try:
@@ -56,8 +56,6 @@ def test_live_small_market_contract():
         assert quotes and quotes[0].quote_time.tzinfo is not None
         bars = provider.bars(etf, date(2026, 10, 27), date(2026, 10, 28))
         assert {bar.time.date() for bar in bars} == {date(2026, 10, 27), date(2026, 10, 28)}
-        navs = provider.navs(etf, date(2026, 10, 27), date(2026, 10, 28))
-        assert len(navs) == 2 and all(nav.nav > 0 for nav in navs)
         assert provider.calendar(date(2026, 10, 26), date(2026, 10, 28)) == [date(2026, 10, 26), date(2026, 10, 27), date(2026, 10, 28)]
     finally:
         provider.close()

@@ -18,7 +18,6 @@ def create_data_api(data_src) -> type:
     """
     _map = {
         DATA_SRC.BAO_STOCK: "DataBasis.baostock_api:CBaoStock",
-        DATA_SRC.CCXT: "DataBasis.ccxt_api:CCXT",
         DATA_SRC.CSV: "DataBasis.csv_api:CSV_API",
         DATA_SRC.AKSHARE: "DataBasis.akshare_api:CAkshare",
         DATA_SRC.SQLITE: "DataBasis.sqlite_api:SQLite_API",

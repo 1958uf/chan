@@ -80,6 +80,18 @@ export function time(value: string | null | undefined): string {
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 }
+/** 功能：把后端字符串或对象型任务错误转为可显示文本；输入：错误项；输出：可读文本，对象不直接作为React子节点。 */
+export function errorText(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object') {
+    const item = value as Record<string, unknown>;
+    const prefix = typeof item.source === 'string' && item.source ? `${item.source}：` : '';
+    if (typeof item.message === 'string' && item.message) return prefix + item.message;
+    try { return JSON.stringify(item); } catch { return String(value); }
+  }
+  return String(value);
+}
 /** 功能：质量状态保守着色，未知不判正常；输入：质量/状态；输出：徽标。 */
 export function Badge({ value }: { value: Quality | string | null | undefined }) {
   const labels: Record<string, string> = { valid: '有效', demo: '演示', partial: '部分缺失', stale: '陈旧', suspect: '可疑', missing: '缺失', error: '失败', unknown: '未知', ok: '正常', healthy: '正常', degraded: '降级', empty: '无数据', failed: '失败', submitted: '已提交（未完成）', pending: '待执行', queued: '排队', running: '执行中', completed: '已完成', success: '已完成', succeeded: '已完成', cancelled: '已取消', cancelling: '取消中', disabled: '已停用' };

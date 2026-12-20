@@ -15,7 +15,7 @@ from .kbar import KBar
 class CStockApi(abc.ABC):
     """行情数据源抽象基类。
 
-    功能：定义所有数据源（BaoStock/akshare/ccxt/CSV/SQLite）的统一接口。
+    功能：定义所有数据源（BaoStock/akshare/CSV/SQLite）的统一接口。
     设计：get_kl_data 产出纯 KBar，与缠论 CKLine_Unit 解耦。
     """
 

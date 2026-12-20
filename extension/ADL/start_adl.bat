@@ -17,7 +17,7 @@ if not exist "%PYTHON%" (
     echo %PYTHON%
     echo See README.md ^(Chinese^) to set it up:
     echo   python -m venv .venv
-    echo   .venv\Scripts\python -m pip install httpx xlrd openpyxl
+    echo   .venv\Scripts\python -m pip install httpx
     goto :error
 )
 if not exist "%APP_DIR%\adl.py" (
@@ -34,8 +34,9 @@ set "PYTHONIOENCODING=utf-8"
 
 echo ==================================================
 echo Starting ADL (Advance-Decline Line) console...
-echo First run downloads history data (about 1 min).
-echo Type h for help, q to quit. UI text is Chinese.
+echo First run downloads full-market history data
+echo (about 3-5 minutes). Type h for help, q to quit.
+echo UI text is Chinese.
 echo ==================================================
 
 "%PYTHON%" -X utf8 adl.py

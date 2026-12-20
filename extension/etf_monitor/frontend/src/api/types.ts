@@ -29,9 +29,11 @@ export interface SourceHealth { source: string; status: string; last_success?: s
 export interface Health { mode: 'live' | 'demo'; status: string; now: string; sources: SourceHealth[]; scheduler_enabled: boolean }
 export interface ETFDetail { etf: ETF; analysis: Analysis; shares: ShareRecord[]; quotes: QuoteRecord[]; bars: BarRecord[]; navs: NavRecord[]; holders: HolderRecord[] }
 export interface Alert { id: string | number; code: string; kind: string; severity: string; title: string; message: string; created_at: string; acknowledged: boolean }
-export type TaskKind = 'refresh' | 'backfill' | 'holders' | 'market' | 'calendar' | 'catalogue' | 'shares' | 'shares_history';
+export type TaskKind = 'refresh' | 'backfill' | 'market' | 'calendar' | 'catalogue' | 'shares' | 'shares_history';
 export interface TaskRequest { kind: TaskKind; start?: string; end?: string; codes?: string[]; interval?: 'day' | '1m' | '5m'; group?: string; asset_class?: string }
-export interface Task { id: string; kind: TaskKind; status: string; progress: number; message: string; created_at: string; finished_at?: string | null; start?: string; end?: string; codes?: string[]; interval?: 'day' | '1m' | '5m'; group?: string; asset_class?: string; errors?: string[] }
+/** 后端任务错误可能为字符串或结构化对象（含 source/message/exchange 等），渲染前必须经 errorText 转换。 */
+export type TaskError = string | Record<string, unknown>;
+export interface Task { id: string; kind: TaskKind; status: string; progress: number; message: string; created_at: string; finished_at?: string | null; start?: string; end?: string; codes?: string[]; interval?: 'day' | '1m' | '5m'; group?: string; asset_class?: string; errors?: TaskError[] }
 export interface Settings { mode: 'live' | 'demo'; scheduler_enabled: boolean; quote_interval: number; request_timeout: number; max_retries: number; max_backfill_days: number; alert_cooldown_seconds: number; shares_alert_pct: number; [key: string]: unknown }
 export type SettingsUpdate = Pick<Settings, 'scheduler_enabled' | 'quote_interval' | 'alert_cooldown_seconds' | 'shares_alert_pct'>;
 export interface ListResponse<T> { items: T[] }
@@ -110,3 +112,66 @@ export interface CatalogueResponse { items: ETF[]; total: number | null; coverag
 export interface ClassificationRequest {
   code: string; group: string; asset_class: string; tracking_index?: string | null; classification_status: 'confirmed'; enabled?: boolean;
 }
+/** 数据库浏览：逐标的原始记录统计，名称与分类来自目录表，未知为null不推断。 */
+export interface DatabaseCodeStat {
+  code: string; name: string | null; exchange: string | null; group: string | null; asset_class: string | null;
+  listed_on: string | null; records: number; first_day: string | null; last_day: string | null; latest_shares: number | null;
+  latest_nav: number | null;
+}
+/** 数据库浏览：本地库总体统计，全部为真实计数。 */
+export interface DatabaseSummary {
+  mode: ApiMode; database: string;
+  kinds: Record<string, number>; sources: Record<string, number>;
+  shares: { count: number; first_day: string | null; last_day: string | null };
+  per_code: DatabaseCodeStat[];
+  calendar: { count: number; first_day: string | null; last_day: string | null };
+  counts: Record<string, number>;
+}
+/** 数据库浏览：原始份额记录分页响应，limit+1探测是否还有更多；nav为同日单位净值联查。 */
+export interface DatabaseRecordsResponse {
+  items: (ShareRecord & { nav?: number | null })[]; has_more: boolean; limit: number; offset: number;
+  code: string | null; start: string | null; end: string | null;
+}
+/** 净流入：单标的聚合行，flow单位为元。 */
+export interface FlowItem {
+  code: string; name: string | null; group: string | null; asset_class: string | null;
+  flow: number | null; nav: number | null; trade_date?: string;
+}
+/** 净流入：分组聚合行。 */
+export interface FlowGroup { asset_class: string; group: string; flow: number; available: number; missing: number }
+export interface FlowOverviewResponse {
+  as_of: string; period: SharePeriod; statistics_date?: string; baseline_date?: string | null;
+  items: FlowItem[]; groups: FlowGroup[]; coverage: { total_count: number; available_count: number };
+  notice: string; mode: ApiMode;
+}
+export interface FlowHistoryRow {
+  date: string; flow: number | null; partial: boolean; missing: number; total: number; complete: boolean;
+  flow_5d?: number | null; flow_20d?: number | null;
+}
+export interface FlowHistoryResponse { items: FlowHistoryRow[]; total: number; start: string; end: string; mode: ApiMode; notice: string }
+/** 看盘主副图全量序列：按dates对齐，缺失为null；份额默认复权（事件连续），raw_shares为原始口径。 */
+export interface FlowChartResponse {
+  group: string; group_display: string; index_name: string | null; members: number; mode: ApiMode;
+  dates: string[]; index: (number | null)[]; index_ohlc: [number, number, number, number][];
+  shares: (number | null)[]; raw_shares: (number | null)[];
+  flow: (number | null)[]; missing: number[]; actions: number[]; cumulative: (number | null)[];
+  extremes: string[]; events: { code: string; name: string; date: string; ratio: number; kind: string }[];
+  notice: string;
+}
+/** 联动大表行：净流入+折溢价合并；corporate_action为拆分/合并日（净流入不计）。 */
+export interface FlowTableRow {
+  code: string; name: string | null; group: string | null; asset_class: string | null;
+  flow: number | null; nav: number | null; corporate_action: boolean;
+  close: number | null; close_date: string | null;
+  premium_pct: number | null; alert: boolean; trade_date: string;
+}
+export interface FlowTableResponse {
+  group: string; group_display: string; date: string; items: FlowTableRow[];
+  total: number; mode: ApiMode; notice: string;
+}
+/** 溢价：收盘价对单位净值，alert为溢价≥5%信号。 */
+export interface PremiumItem {
+  code: string; name: string | null; group: string | null; asset_class: string | null;
+  close: number; close_date: string; nav: number; nav_date: string; premium_pct: number; alert: boolean;
+}
+export interface PremiumResponse { items: PremiumItem[]; total: number; as_of: string; mode: ApiMode; notice: string }

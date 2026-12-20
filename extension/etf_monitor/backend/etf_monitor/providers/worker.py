@@ -5,9 +5,10 @@ import json
 import sys
 
 ALLOWED = {
-    "fund_etf_hist_em", "fund_etf_hist_min_em", "fund_open_fund_info_em",
-    "tool_trade_date_hist_sina", "stock_margin_sse", "stock_margin_szse",
-    "stock_sse_deal_daily", "stock_szse_summary",
+    "fund_etf_hist_sina", "stock_zh_a_minute", "tool_trade_date_hist_sina",
+    "stock_margin_sse", "stock_margin_szse", "stock_sse_deal_daily", "stock_szse_summary",
+    "stock_zh_index_daily", "stock_hk_index_daily_sina", "index_us_stock_sina",
+    "index_global_hist_sina", "spot_hist_sge",
 }
 
 

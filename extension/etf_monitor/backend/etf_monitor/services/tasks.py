@@ -49,6 +49,7 @@ class TaskManager:
             self.history_worker.start()
             self.scheduler = threading.Thread(target=self._schedule, daemon=True, name="etf-calendar-scheduler")
             self.scheduler.start()
+            self._maintenance_check()
 
     def close(self):
         """功能：有界关闭并取消未完成任务；输入：无；输出：无。"""
@@ -63,13 +64,48 @@ class TaskManager:
         if self.scheduler:
             self.scheduler.join(timeout=2)
 
+    def _maintenance_check(self):
+        """功能：启动时检查周维护周期；输入：无；输出：到期则后台线程执行，失败下次启动重试。"""
+        try:
+            if self.settings.mode != "live":
+                return
+            from .maintenance import MAINTENANCE_INTERVAL_DAYS
+            saved = self.repository.document("metadata", "weekly_maintenance") or {}
+            last = date.fromisoformat(saved["last_run"]) if saved.get("last_run") else None
+            if last is not None and (self.clock().date() - last).days < MAINTENANCE_INTERVAL_DAYS:
+                return
+            # 先占位防重复触发；执行失败时回滚为6天前，下次启动即重试。
+            self.repository.put_document("metadata", "weekly_maintenance",
+                                         {"last_run": self.clock().date().isoformat()})
+            threading.Thread(target=self._run_maintenance, daemon=True, name="etf-weekly-maintenance").start()
+        except Exception:
+            return  # 维护检查失败不影响服务启动。
+
+    def _run_maintenance(self):
+        """功能：后台执行周维护并处理失败回滚；输入：无；输出：告警报告或回滚时间戳。"""
+        from .maintenance import run_weekly_maintenance
+        try:
+            run_weekly_maintenance(self)
+        except Exception as exc:
+            try:
+                self.repository.put_document("metadata", "weekly_maintenance",
+                                             {"last_run": (self.clock().date() - timedelta(days=6)).isoformat()})
+                self.alert("", "weekly_maintenance", "warning", "每周维护失败",
+                           f"{type(exc).__name__}: {exc}；下次启动服务将自动重试")
+            except Exception:
+                pass
+
     def submit(self, kind, start=None, end=None, codes=None, *, quotes_only=False, interval="day",
                group=None, asset_class=None, schedule_key=None):
         """功能：有界创建兼容行情或目录份额任务；输入：类别、日期、成员筛选及周期；输出：持久化任务。"""
-        if kind not in ("refresh", "backfill", "holders", "market", "calendar", "catalogue", "shares", "shares_history"):
+        if kind not in ("refresh", "backfill", "market", "calendar", "catalogue", "shares", "shares_history", "navs", "index"):
             raise ValueError("未知任务类型")
         if kind == "shares_history":
             return self._submit_history(start, end, codes, interval=interval, group=group, asset_class=asset_class)
+        if kind == "navs":
+            return self._submit_navs(start, end, codes)
+        if kind == "index":
+            return self._submit_index(start, end)
         if interval not in ("day", "1m", "5m"):
             raise ValueError("周期只能为day/1m/5m")
         minute = interval != "day"
@@ -159,6 +195,63 @@ class TaskManager:
         if not items:
             raise ValueError("目录没有符合筛选的历史任务成员")
         return items
+
+    def _submit_index(self, start, end):
+        """功能：创建基准指数采集任务；输入：日期区间；输出：持久任务。
+
+        遍历indexes.py全部配置指数（约21个），每指数一次新浪全历史请求；
+        断点：指数已采到end前3日内即跳过。
+        """
+        from ..providers.indexes import INDEX_MAP
+        today = self.clock().date()
+        right = end or today
+        left = start or (right - timedelta(days=6))
+        if type(left) is not date or type(right) is not date or left > right or right > today or (right - left).days > 3660:
+            raise ValueError("指数任务日期非法、颠倒、包含未来或超过3660日上限")
+        task = {"id": uuid.uuid4().hex, "kind": "index", "scope": "index", "status": "pending",
+                "start": left.isoformat(), "end": right.isoformat(), "codes": sorted(INDEX_MAP),
+                "interval": "day", "group": None, "asset_class": None, "progress": 0, "count": 0, "errors": [],
+                "created_at": self.clock().isoformat(), "finished_at": None, "message": "基准指数采集等待执行"}
+        with self.lock:
+            for existing in self.repository.documents("tasks", limit=10000):
+                if existing.get("kind") == "index" and existing.get("status") in ("pending", "running"):
+                    raise OverflowError("已有指数任务在执行，请等待完成")
+            self.repository.put_document("tasks", task["id"], task)
+            self.cancel_events[task["id"]] = threading.Event()
+            self.history_pending.put_nowait(task["id"])
+        return task
+
+    def _submit_navs(self, start, end, codes):
+        """功能：创建净值采集任务走历史队列；输入：日期区间与可选成员；输出：持久任务。
+
+        默认最近7个自然日滚动窗口（覆盖晚出净值与跨境T-1）；历史回填显式传更早start，
+        上限3660日。断点逻辑：每只已采到end前3日内即跳过，超时后resume续跑。
+        """
+        today = self.clock().date()
+        right = end or today
+        left = start or (right - timedelta(days=6))
+        if type(left) is not date or type(right) is not date or left > right or right > today or (right - left).days > 3660:
+            raise ValueError("净值任务日期非法、颠倒、包含未来或超过3660日上限")
+        etfs = self.repository.catalogue(classification_status="confirmed", enabled=True, limit=5000)
+        if codes is not None:
+            known = {item.code for item in etfs}
+            if not codes or len(codes) != len(set(codes)) or not set(codes).issubset(known):
+                raise ValueError("净值任务标的为空、重复或不在启用池中")
+            etfs = [item for item in etfs if item.code in set(codes)]
+        if not etfs:
+            raise ValueError("目录没有已确认且启用的净值任务成员")
+        task = {"id": uuid.uuid4().hex, "kind": "navs", "scope": "navs", "status": "pending",
+                "start": left.isoformat(), "end": right.isoformat(), "codes": [item.code for item in etfs],
+                "interval": "day", "group": None, "asset_class": None, "progress": 0, "count": 0, "errors": [],
+                "created_at": self.clock().isoformat(), "finished_at": None, "message": "净值采集等待执行"}
+        with self.lock:
+            for existing in self.repository.documents("tasks", limit=10000):
+                if existing.get("kind") == "navs" and existing.get("status") in ("pending", "running"):
+                    raise OverflowError("已有净值任务在执行，请等待完成")
+            self.repository.put_document("tasks", task["id"], task)
+            self.cancel_events[task["id"]] = threading.Event()
+            self.history_pending.put_nowait(task["id"])
+        return task
 
     def _submit_history(self, start, end, codes, *, interval="day", group=None, asset_class=None, resumed_from=None):
         """功能：创建独立历史目标不受短期366日限制；输入：目标、成员和续跑来源；输出：持久任务。"""
@@ -311,6 +404,10 @@ class TaskManager:
         event = self.cancel_events[identifier]
         if task["kind"] == "shares_history":
             return self._execute_history(task, event, time.monotonic() + self.history_timeout)
+        if task["kind"] == "navs":
+            return self._execute_navs(task, event, time.monotonic() + self.history_timeout)
+        if task["kind"] == "index":
+            return self._execute_index(task, event, time.monotonic() + self.history_timeout)
         deadline = time.monotonic() + self.task_timeout
         start, end = date.fromisoformat(task["start"]), date.fromisoformat(task["end"])
         if task["kind"] in ("shares", "catalogue"):
@@ -329,10 +426,8 @@ class TaskManager:
             if kind == "refresh":
                 plan.append(("quotes", (etfs,)))
             for etf in etfs:
-                plan.extend([("bars", (etf, start, end)), ("navs", (etf, start, end))])
+                plan.append(("bars", (etf, start, end)))
             plan.append(("market", (start, end)))
-        elif kind == "holders":
-            plan.extend(("holders", (etf,)) for etf in etfs)
         else:
             plan.append((kind, (start, end)))
         batches, errors, calendar = {}, [], None
@@ -368,8 +463,6 @@ class TaskManager:
                             raise ValueError("源返回K线周期与任务请求不匹配")
                         if name == "bars" and record.interval != "day" and record.time > self.clock():
                             raise ValueError("源返回尚未发生的分钟K线")
-                        if name == "holders" and (record.report_date > self.clock().date() or (record.published_on and record.published_on > self.clock().date())):
-                            raise ValueError("源返回未来持有人报告")
                         if self.settings.mode == "live" and record.quality == "demo":
                             raise ValueError("真实模式禁止写入演示源记录")
                     batches.setdefault(name, []).extend(records)
@@ -420,6 +513,102 @@ class TaskManager:
                 return [result]
         result = self._invoke(task["id"], "calendar" if name == "calendar" else "shares_history", args, event, deadline, callback=callback)
         return result if name == "calendar" else result[0]
+
+    def _execute_index(self, task, event, deadline):
+        """功能：逐组采集基准指数日线；输入：任务与预算；输出：断点保存。"""
+        from ..providers.indexes import INDEX_MAP
+        identifier = task["id"]
+        start, end = date.fromisoformat(task["start"]), date.fromisoformat(task["end"])
+        errors, saved, processed = [], 0, 0
+        for group in sorted(INDEX_MAP):
+            self._check(event, deadline)
+            processed += 1
+            try:
+                latest = self.repository.records("index", group, end=end, limit=1, newest=True)
+                if latest and latest[0].trade_date >= end - timedelta(days=3):
+                    continue
+                records = self._invoke(identifier, "index_bars", (group, start, end), event, deadline)
+                with self.lock:
+                    self._check(event, deadline)
+                    self.repository.save_records({"index": records}, self.clock())
+                    saved += len(records)
+                    self._update(identifier, count=saved, progress=round(processed / len(INDEX_MAP) * 95),
+                                 message=f"指数已处理 {processed}/{len(INDEX_MAP)} 组，新增 {saved} 条")
+            except (TaskInterrupted, TimeoutError):
+                raise
+            except Exception as exc:
+                errors.append({"source": "sina:index", "code": group, "message": str(exc)[:200]})
+        with self.lock:
+            self._update(identifier, status="completed" if not errors else "partial", progress=100,
+                         count=saved, errors=errors,
+                         message=f"基准指数采集完成：{len(INDEX_MAP)} 组，新增 {saved} 条",
+                         finished_at=self.clock().isoformat())
+
+    def _execute_navs(self, task, event, deadline):
+        """功能：逐只采集净值并双源交叉校验；输入：任务与预算；输出：断点保存与校验告警。"""
+        from ..models import NavRecord
+        identifier = task["id"]
+        start, end = date.fromisoformat(task["start"]), date.fromisoformat(task["end"])
+        etfs = [item for item in self.repository.catalogue(classification_status="confirmed", enabled=True, limit=5000)
+                if item.code in set(task["codes"])]
+        errors, saved, processed = [], 0, 0
+        for etf in etfs:
+            self._check(event, deadline)
+            processed += 1
+            try:
+                # 断点：区间头尾都有数据才视为已采（防止仅尾部兜底记录导致整段误跳）。
+                latest = self.repository.records("navs", etf.code, end=end, limit=1, newest=True)
+                if latest and latest[0].trade_date >= end - timedelta(days=3):
+                    earliest = self.repository.records("navs", etf.code, start=start, limit=1)
+                    if earliest and earliest[0].trade_date <= start + timedelta(days=7):
+                        continue
+                records = self._invoke(identifier, "navs", (etf, start, end), event, deadline)
+                with self.lock:
+                    self._check(event, deadline)
+                    self.repository.save_records({"navs": records}, self.clock())
+                    saved += len(records)
+                    self._update(identifier, count=saved, progress=round(processed / max(1, len(etfs)) * 90),
+                                 message=f"净值已处理 {processed}/{len(etfs)} 只，新增 {saved} 条")
+            except (TaskInterrupted, TimeoutError):
+                raise
+            except Exception as exc:
+                errors.append({"source": getattr(exc, "source", "navs"), "code": etf.code, "message": str(exc)[:200]})
+        # 双源交叉校验：同花顺快照比对最新日净值，不一致告警，东财缺失时兜底写入。
+        mismatches, fallback_saved = [], 0
+        try:
+            self._check(event, deadline)
+            snapshot = self._invoke(identifier, "navs_snapshot", (), event, deadline,
+                                    callback=lambda: [self.provider.navs_snapshot()])[0]
+            fallbacks = []
+            for etf in etfs:
+                latest = self.repository.records("navs", etf.code, limit=1, newest=True)
+                sample = snapshot.get(etf.code)
+                if not latest or not sample:
+                    continue
+                nav, day, _ = sample
+                if latest[0].trade_date == day:
+                    if abs(latest[0].nav - nav) / nav > 0.005:
+                        mismatches.append(f"{etf.code}（{day}）东财{latest[0].nav} vs 同花顺{nav}")
+                elif day > latest[0].trade_date:
+                    fallbacks.append(NavRecord(code=etf.code, trade_date=day, nav=nav,
+                        source="ths:navs", fetched_at=self.clock(), quality="valid"))
+            if fallbacks:
+                with self.lock:
+                    self._check(event, deadline)
+                    self.repository.save_records({"navs": fallbacks}, self.clock())
+                    fallback_saved = len(fallbacks)
+        except (TaskInterrupted, TimeoutError):
+            raise
+        except Exception as exc:
+            errors.append({"source": "ths:navs", "message": f"双源校验失败: {str(exc)[:150]}"})
+        message = (f"净值采集完成：{len(etfs)} 只，新增 {saved} 条"
+                   + (f"，同花顺兜底 {fallback_saved} 条" if fallback_saved else "")
+                   + (f"，双源不一致 {len(mismatches)} 项待核验" if mismatches else ""))
+        if mismatches:
+            self.alert("", "nav_mismatch", "warning", "净值双源不一致待核验", "；".join(mismatches[:10]))
+        with self.lock:
+            self._update(identifier, status="completed" if not errors else "partial", progress=100,
+                         count=saved, errors=errors, message=message, finished_at=self.clock().isoformat())
 
     def _execute_history(self, task, event, deadline):
         """功能：逐市七日补齐上市后全历史并持久续点；输入：历史任务和预算；输出：逐ETF真实完成/部分/查询失败。"""

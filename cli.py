@@ -24,7 +24,7 @@ def _parse_args(argv=None):
     parser.add_argument("--strategy", type=str, default="example_ma", help="策略名称")
     parser.add_argument("--code", type=str, default="sh.600008", help="股票代码")
     parser.add_argument("--data-src", type=str, default="sqlite",
-                        choices=["baostock", "akshare", "ccxt", "csv", "sqlite"], help="数据源")
+                        choices=["baostock", "akshare", "csv", "sqlite"], help="数据源")
     parser.add_argument("--k-type", type=str, default="K_DAY", help="K 线级别（如 K_DAY/K_60M）")
     parser.add_argument("--begin", type=str, default=None, help="起始日期")
     parser.add_argument("--end", type=str, default=None, help="结束日期")
@@ -39,7 +39,6 @@ def _data_src_from_str(s: str) -> DATA_SRC:
     return {
         "baostock": DATA_SRC.BAO_STOCK,
         "akshare": DATA_SRC.AKSHARE,
-        "ccxt": DATA_SRC.CCXT,
         "csv": DATA_SRC.CSV,
         "sqlite": DATA_SRC.SQLITE,
     }[s]

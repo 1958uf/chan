@@ -4,7 +4,6 @@ from typing import Literal
 
 class DATA_SRC(Enum):
     BAO_STOCK = auto()
-    CCXT = auto()
     CSV = auto()
     AKSHARE = auto()
     SQLITE = auto()  # 本地 SQLite 缓存数据源（chan.db）

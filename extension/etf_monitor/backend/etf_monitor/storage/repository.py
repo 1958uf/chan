@@ -6,10 +6,10 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Iterable
 
-from ..models import ETF, BarRecord, HolderRecord, MarketRecord, NavRecord, QuoteRecord, ShareRecord
+from ..models import ETF, BarRecord, HolderRecord, IndexRecord, MarketRecord, NavRecord, QuoteRecord, ShareRecord
 
 RECORD_MODELS = {"shares": ShareRecord, "quotes": QuoteRecord, "bars": BarRecord,
-                 "navs": NavRecord, "holders": HolderRecord, "market": MarketRecord}
+                 "navs": NavRecord, "holders": HolderRecord, "market": MarketRecord, "index": IndexRecord}
 
 
 def encode(value):
@@ -151,6 +151,9 @@ class Repository:
                     previous = ETF.model_validate_json(old[0]).model_dump(mode="json")
                     value["enabled"] = previous["enabled"]
                     value["discovered_at"] = previous["discovered_at"] or value["discovered_at"]
+                    # 已有上市日期优先：同步源常缺失该字段，不用空值抹掉人工或官方清单核验过的日期。
+                    if previous["listed_on"]:
+                        value["listed_on"] = previous["listed_on"]
                     if previous["manual_classification"]:
                         for key in ("group", "asset_class", "tracking_index", "classification_status",
                                     "classification_evidence", "manual_classification"):
@@ -210,7 +213,7 @@ class Repository:
     def identity(kind, record):
         """功能：建立业务键；输入：类别与记录；输出：唯一键、标的、日期。"""
         code = getattr(record, "code", "")
-        if kind in ("shares", "navs", "market"):
+        if kind in ("shares", "navs", "market", "index"):
             stamp = record.trade_date.isoformat()
             key = f"{code}:{stamp}:{getattr(record, 'metric', '')}"
         elif kind == "holders":
@@ -507,3 +510,34 @@ class Repository:
             value["acknowledged"] = True
             db.execute("UPDATE alerts SET payload=? WHERE id=?", (encode(value), identifier))
             return True
+
+    def database_stats(self):
+        """功能：聚合数据库浏览统计；输入：无；输出：份额记录、来源、逐标的与各表真实计数。
+
+        只做只读聚合，不推导完整性；名称与分类来自目录表，目录缺失时为null。
+        """
+        with self.connection() as db:
+            kinds = {row[0]: row[1] for row in db.execute("SELECT kind, COUNT(*) FROM records GROUP BY kind ORDER BY kind")}
+            sources = {row[0]: row[1] for row in db.execute(
+                "SELECT source, COUNT(*) FROM records WHERE kind='shares' GROUP BY source ORDER BY source")}
+            span = db.execute("SELECT COUNT(*), MIN(day), MAX(day) FROM records WHERE kind='shares'").fetchone()
+            per_code = [{"code": row[0], "name": row[1], "exchange": row[2], "group": row[3], "asset_class": row[4],
+                         "listed_on": row[5], "records": row[6], "first_day": row[7], "last_day": row[8],
+                         "latest_shares": row[9], "latest_nav": row[10]} for row in db.execute("""
+                SELECT r.code, json_extract(c.payload,'$.name'), json_extract(c.payload,'$.exchange'),
+                       json_extract(c.payload,'$.group'), json_extract(c.payload,'$.asset_class'),
+                       json_extract(c.payload,'$.listed_on'), COUNT(*), MIN(r.day), MAX(r.day),
+                       (SELECT json_extract(r2.payload,'$.shares') FROM records r2 WHERE r2.kind='shares'
+                        AND r2.code=r.code ORDER BY r2.day DESC, r2.rowid DESC LIMIT 1),
+                       (SELECT json_extract(r3.payload,'$.nav') FROM records r3 WHERE r3.kind='navs'
+                        AND r3.code=r.code ORDER BY r3.day DESC, r3.rowid DESC LIMIT 1)
+                FROM records r LEFT JOIN catalogue c ON c.code=r.code
+                WHERE r.kind='shares' GROUP BY r.code ORDER BY r.code""")]
+            calendar = db.execute("SELECT COUNT(*), MIN(day), MAX(day) FROM calendar").fetchone()
+            counts = {table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                      for table in ("catalogue", "tasks", "alerts", "revisions")}
+        return {"kinds": kinds, "sources": sources,
+                "shares": {"count": span[0], "first_day": span[1], "last_day": span[2]},
+                "per_code": per_code,
+                "calendar": {"count": calendar[0], "first_day": calendar[1], "last_day": calendar[2]},
+                "counts": counts}

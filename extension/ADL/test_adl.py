@@ -156,7 +156,7 @@ class TestDivergence(unittest.TestCase):
 
 
 class TestLabels(unittest.TestCase):
-    """验证 ADR 分档标签与 OBOS 格式化。"""
+    """验证 ADR 分档标签、OBOS 格式化与代码映射。"""
 
     def test_adr_label(self):
         """ADR 分档边界值检查。"""
@@ -172,6 +172,24 @@ class TestLabels(unittest.TestCase):
         self.assertEqual(adl.format_signed(6000), "+6000")
         self.assertEqual(adl.format_signed(-1200), "-1200")
         self.assertEqual(adl.format_signed(None), "   --")
+
+    def test_to_symbol(self):
+        """股票代码 → 腾讯行情代码映射（沪/深/北交所三市场）。"""
+        self.assertEqual(adl.to_symbol("600519"), "sh600519")  # 沪市主板
+        self.assertEqual(adl.to_symbol("688981"), "sh688981")  # 科创板
+        self.assertEqual(adl.to_symbol("000001"), "sz000001")  # 深市主板
+        self.assertEqual(adl.to_symbol("300750"), "sz300750")  # 创业板
+        self.assertEqual(adl.to_symbol("002594"), "sz002594")  # 深市中小板
+        self.assertEqual(adl.to_symbol("920002"), "bj920002")  # 北交所新代码段
+        self.assertEqual(adl.to_symbol("830799"), "bj830799")  # 北交所老代码段
+        self.assertEqual(adl.to_symbol("430047"), "bj430047")  # 北交所老代码段
+        self.assertEqual(adl.to_symbol("870357"), "bj870357")  # 北交所老代码段
+
+    def test_to_index_symbol(self):
+        """指数代码 → 腾讯行情代码映射。"""
+        self.assertEqual(adl.to_index_symbol("000001"), "sh000001")  # 上证指数
+        self.assertEqual(adl.to_index_symbol("000300"), "sh000300")  # 沪深300
+        self.assertEqual(adl.to_index_symbol("399006"), "sz399006")  # 创业板指
 
 
 if __name__ == "__main__":

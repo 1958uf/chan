@@ -3,7 +3,7 @@ param(
     [switch]$Live
 )
 $ErrorActionPreference = "Stop"
-$Root = Split-Path $PSScriptRoot -Parent
+$Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Python = Join-Path $Root ".venv/Scripts/python.exe"
 if (-not (Test-Path $Python)) { throw "缺少专属Python环境" }
 Push-Location $Root

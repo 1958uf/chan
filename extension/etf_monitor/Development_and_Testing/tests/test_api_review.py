@@ -23,8 +23,8 @@ def test_fresh_refresh_and_backfill_automatically_cover_calendar(tmp_path):
             from etf_monitor.api.routes import analyse
             result = analyse(app.state, default_etfs()[0])
             assert result["calendar_coverage"]["complete"]
-            assert result["estimated_flow"] is not None
-            assert result["flow_20d"] is not None
+            # 净值采集已随东财源移除：流量估算缺同日NAV，按口径不计算不编造
+            assert result["estimated_flow"] is None and result["flow_20d"] is None
 
 
 def test_stale_calendar_cannot_claim_valid_full_coverage(tmp_path):

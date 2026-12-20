@@ -30,18 +30,17 @@ def wait_task(service, identifier, statuses=("completed", "partial", "empty", "f
     raise AssertionError("任务未在5秒内完成")
 
 
-def test_refresh_backfill_holders_market_calendar(tmp_path):
-    """功能：验证五种采集计划和幂等；输入：临时库；输出：断言。"""
+def test_refresh_backfill_market_calendar(tmp_path):
+    """功能：验证四种采集计划和幂等；输入：临时库；输出：断言。"""
     service = manager(tmp_path)
     service.start()
     try:
-        for kind in ("refresh", "backfill", "holders", "market", "calendar"):
+        for kind in ("refresh", "backfill", "market", "calendar"):
             task = service.submit(kind, DEMO_NOW.date() - timedelta(days=7), DEMO_NOW.date())
             finished = wait_task(service, task["id"])
             assert finished["status"] == "completed", finished
             assert finished["progress"] == 100
         assert service.repository.is_trading_day(DEMO_NOW.date())
-        assert service.repository.records("holders")
         count = len(service.repository.records("shares"))
         wait_task(service, service.submit("refresh")["id"])
         wait_task(service, service.submit("refresh")["id"])
@@ -56,8 +55,8 @@ def test_input_queue_cancel_and_recovery(tmp_path):
     service = manager(tmp_path, queue_size=1)
     for kwargs in ({"kind": "bad"}, {"kind": "market", "start": DEMO_NOW.date(), "end": date(2025, 3, 1)},
                    {"kind": "market", "end": date(2030, 1, 1)}, {"kind": "market", "start": date(2000, 1, 1)},
-                   {"kind": "holders", "codes": ["123456"]}, {"kind": "holders", "codes": []},
-                   {"kind": "holders", "codes": ["510050", "510050"]}):
+                   {"kind": "refresh", "codes": ["123456"]}, {"kind": "refresh", "codes": []},
+                   {"kind": "refresh", "codes": ["510050", "510050"]}):
         with pytest.raises(ValueError):
             service.submit(**kwargs)
     task = service.submit("market")
@@ -86,10 +85,6 @@ class BrokenProvider(DemoProvider):
         """功能：模拟接口失败；输入：请求参数；输出：抛真实异常。"""
         raise RuntimeError("交易所接口故障")
 
-    def holders(self, etf):
-        """功能：模拟有效空结果；输入：ETF；输出：空列表。"""
-        return []
-
     def market(self, start, end):
         """功能：模拟所有请求失败；输入：日期；输出：抛异常。"""
         raise RuntimeError("市场数据拒绝请求")
@@ -102,7 +97,6 @@ def test_partial_failed_empty_health_and_dedup(tmp_path):
     try:
         assert wait_task(service, service.submit("refresh")["id"])["status"] == "partial"
         assert wait_task(service, service.submit("market")["id"])["status"] == "failed"
-        assert wait_task(service, service.submit("holders")["id"])["status"] == "empty"
         assert service.repository.document("sources", "shares")["error"]
         alert_count = len(service.repository.alerts())
         wait_task(service, service.submit("market")["id"])

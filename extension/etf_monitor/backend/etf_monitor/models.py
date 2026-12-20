@@ -116,6 +116,16 @@ class NavRecord(Record):
     nav: float = Field(gt=0)
 
 
+class IndexRecord(Record):
+    """基准指数日线：code为观察组名，OHLC可选（现货类源仅收盘价）。"""
+    code: str = Field(min_length=1, max_length=40)
+    trade_date: date
+    close: float = Field(gt=0)
+    open: float | None = Field(default=None, gt=0)
+    high: float | None = Field(default=None, gt=0)
+    low: float | None = Field(default=None, gt=0)
+
+
 class HolderRecord(Record):
     """报告期持有人：公告日未知时不得用于历史已知判断。"""
     code: str = Field(pattern=r"^\d{6}$")
