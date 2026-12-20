@@ -4,7 +4,9 @@ frontend/dist/
 frontend/test-results/
 frontend/test-results-history/
 frontend/playwright-report/
-runtime/
+# runtime/
+runtime/*-wal
+runtime/*-shm
 __pycache__/
 *.py[cod]
 *.egg-info/
